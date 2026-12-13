@@ -1,4948 +1,3073 @@
 #!/bin/bash
-# Вывод цветных сообщений.
-BLACK='\033[0;30m'     #  ${BLACK}   # чёрный цвет знаков
-RED='\033[0;31m'       #  ${RED}     # красный цвет знаков
-GREEN='\033[0;32m'     #  ${GREEN}   # зелёный цвет знаков
-YELLOW='\033[0;33m'    #  ${YELLOW}  # желтый цвет знаков
-BLUE='\033[0;34m'      #  ${BLUE}    # синий цвет знаков
-MAGENTA='\033[0;35m'   #  ${MAGENTA} # фиолетовый цвет знаков
-CYAN='\033[0;36m'      #  ${CYAN}    # цвет морской волны знаков
-GRAY='\033[0;37m'      #  ${GRAY}    # серый цвет знаков
-NORMAL='\033[0m'       #  ${NORMAL}  # все атрибуты по умолчанию
-WHITE='\033[1;37m'     #  ${WHITE}
+# Интерактивная настройка сервера. Bash >= 4.1 (включая CentOS 6).
+# Все действия выполняются только из меню. Для проверки синтаксиса: bash -n webserv.skript.sh
 
-clear
-p=`pwd`
+# === Настройки скрипта ===
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# В legacy сохранены точные версии из старого меню CentOS, в branches перечислены ветки для выбора релиза.
+legacy=(5.3.9 5.4.9 5.5.9 5.6.9 7.0.9 7.1.9 7.2.5)
+branches=(5.3 5.4 5.5 5.6 7.0 7.1 7.2 7.3 7.4 8.0 8.1 8.2 8.3 8.4 8.5 8.6)
+# Для ранних веток в Docker указана версия архива, из которого собирается PHP.
+declare -A docker_legacy=([5.3]=5.3.29 [5.4]=5.4.45 [5.5]=5.5.38 [5.6]=5.6.40
+                          [7.0]=7.0.33 [7.1]=7.1.33 [7.2]=7.2.34)
+# В alt хранятся отдельные сборки PHP, в ngdir — конфигурации сайтов Nginx.
+alt=/opt/alt.php
+ngdir=/etc/nginx/conf.d
 
-function razryadnost_versia_OS {
-#Данное условие проверяет разрядность системы 32/64  bit
-if [ "$(uname -m)" == 'x86_64' ]
-        then
-        razrayd=64
-        else
-        razrayd=32
-fi
-veriaos=`cat /etc/redhat-release | awk -F 'release' '{print $2}' | awk -F '.' '{print $1}'`
-if [[ "$veriaos" == ' 6'  ]]; then
-        versiaOS=centos6
-fi
-if [[ "$veriaos" == ' 7' ]]; then
-        versiaOS=centos7
-fi
+# === Управление терминалом и ввод данных ===
+# Прерывает текущее действие с ошибкой. Обработчик finish проверит, какие файлы нужно восстановить.
+fail() { printf 'Ошибка — %s\n' "$*" >&2; exit 1; }
+# Код 125 возвращает пользователя в главное меню без сообщения об ошибке.
+cancel() { echo 'Отменено.'; exit 125; }
+# Проверяет, работает ли сейчас экранное меню.
+screen_ready() { [[ $ui == tui ]]; }
+# Считывает размер окна и при необходимости ждёт, пока в нём поместится форма.
+ui_size() {
+    local h w
+    if read -r h w < <(stty size 2>/dev/null) && (( h && w )); then
+        while screen_ready && (( h < 12 || w < 52 )); do
+            printf '\033[r\033[0m\033[2J\033[HУвеличьте окно до 52×12' >&2
+            sleep 0.3
+            read -r h w < <(stty size 2>/dev/null) || exit 130
+        done
+        rows=$h cols=$w
+    fi
 }
-
-function proverka_ustanovlennogo_PO {
-razryadnost_versia_OS
-rpm -qa | grep -E 'httpd|nginx|mysql|maria|php|proftp|samba|openvpn|telnet|wget|vim|docker|php-fpm|php54-php-fpm|php55-php-fpm|php56-php-fpm|php70-php-fpm|php71-php-fpm|php72-php-fpm|yum-utils|net-tools|ansible' > $p/ustanovlennoe_PO
-apache=`cat $p/ustanovlennoe_PO | grep httpd | awk -F '-' '{print $1}' | head -1`
-nginx=`cat $p/ustanovlennoe_PO | grep nginx | awk -F '-' '{print $1}' | head -1`
-mysql=`cat $p/ustanovlennoe_PO | grep -E 'mysql|maria' | grep server  | awk -F '-' '{print $1}' | head -1`
-php=`cat $p/ustanovlennoe_PO | grep php | awk -F '-' '{print $1}' | head -1`
-proftpd=`cat $p/ustanovlennoe_PO | grep proftp | awk -F '-' '{print $1}' | head -1`
-samba=`cat $p/ustanovlennoe_PO | grep samba | head -1 | awk -F '-' '{print $1}'`
-openvpn=`cat $p/ustanovlennoe_PO | grep openvpn | awk -F '-' '{print $1}' | head -1`
-telnet=`cat $p/ustanovlennoe_PO | grep telnet | awk -F '-' '{print $1}' | head -1`
-wget=`cat $p/ustanovlennoe_PO | grep wget | awk -F '-' '{print $1}' | head -1`
-ansible=`cat $p/ustanovlennoe_PO | grep ansible | awk -F '-' '{print $1}' | head -1`
-vim=`cat $p/ustanovlennoe_PO | grep vim |grep -v minimal| awk -F '-' '{print $1}' | head -1`
-docker=`cat $p/ustanovlennoe_PO | grep docker | awk -F '-' '{print $1}' | head -1`
-php_fpm=`cat $p/ustanovlennoe_PO | grep ^php-fpm | awk -F '-' '{print $1"-"$2}' | head -1`
-yum_utils=`cat $p/ustanovlennoe_PO | grep ^yum-utils | awk -F '-' '{print $1"-"$2}' | head -1`
-net_tools=`cat $p/ustanovlennoe_PO | grep net-tools | awk -F '-' '{print $1"-"$2}' | head -1`
-php54_php_fpm=`cat $p/ustanovlennoe_PO | grep php54-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-php55_php_fpm=`cat $p/ustanovlennoe_PO | grep php55-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-php56_php_fpm=`cat $p/ustanovlennoe_PO | grep php56-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-php70_php_fpm=`cat $p/ustanovlennoe_PO | grep php70-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-php71_php_fpm=`cat $p/ustanovlennoe_PO | grep php71-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-php72_php_fpm=`cat $p/ustanovlennoe_PO | grep php72-php-fpm | awk -F '-' '{print $1"-"$2"-"$3}' | head -1`
-rm -f $p/ustanovlennoe_PO
-
-if [ "$apache" == 'httpd' ]
-        then
-        ap=y #апач установлен
-                else
-                ap=n
-fi
-if [ "$nginx" == 'nginx' ]
-        then
-        ng=y
-                else
-                ng=n
-fi
-if [[ "$nginx" == 'nginx' && "$ap" == 'y' ]];
-        then
-        port_nginx=80
-        port_apache=8080
-        fr_bk_end=y #frontend и backend установлены
-                else
-                fr_bk_end=n
-                port_apache=80
-fi
-if [ "$mysql" == 'mysqld' ] || [ "$mysql" == 'mysql' ] || [ "$mysql" == 'mariadb' ];
-        then
-        mys=y #mysql установлен
-                else
-                mys=n
-fi
-if [ "$php" == 'php' ]
-        then
-        ph=y #php установлен
-                else
-                ph=n
-fi
-
-
-if [ "$wget" != 'wget' ]
-        then
-        yum -y install wget
-fi
-
-if [ "$vim" != 'vim' ]
-        then
-        yum -y install vim
-fi
-
-if [ "$telnet" != 'telnet' ]
-        then
-        yum -y install telnet
-fi
-
-if [ "$yum_utils" != 'yum-utils' ]
-	then
-	yum -y install yum-utils
-fi
-if [ "$net_tools" != 'net-tools' ]
-        then
-        yum -y install net-tools
-fi
-
+# Восстанавливает режим ввода, курсор и содержимое терминала, видимое до запуска.
+ui_close() {
+    printf '\033[r\033[0m\033[?25h\033[?1049l' >&2
+    stty "$tty_state" 2>/dev/null || :
 }
-
-function podkluchenie_repozitoria_epel_centos6 {
-razryadnost_versia_OS
-Epel=`yum repolist | grep epel | head -1 | awk -F '*' '{print $2}' | awk -F ':' '{print $1}' | sed s/' '//g`
-
-if [ "$Epel" != 'epel' ]; then
-        yum -y install yum-utils yum-priorities
-        if [ "$razrayd" == '64' ]; then
-           echo -e "${YELLOW}Подключаем репозиторий Epel${NORMAL}"
-           rpm --import http://elrepo.org/RPM-GPG-KEY-elrepo.org
-           rpm -ivh http://download.fedoraproject.org/pub/epel/6/x86_64/epel-release-6-8.noarch.rpm
-              else
-              echo -e "${YELLOW}Подключаем репозиторий Epel${NORMAL}"
-              rpm --import http://elrepo.org/RPM-GPG-KEY-elrepo.org
-              rpm -ivh http://download.fedoraproject.org/pub/epel/6/i386/epel-release-6-8.noarch.rpm
-        fi
-fi
+# Подбирает доступную локаль UTF-8 для сеанса, если параметры из SSH не поддерживаются.
+session_locale() {
+    local glyph=─ available
+    if (( ${#glyph} != 1 )) || [[ $(locale 2>&1 >/dev/null) ]]; then
+        available=$(LC_ALL=C locale -a 2>/dev/null | awk 'tolower($0) ~ /^(c|ru_ru|en_us)\.utf-?8$/ {print; exit}')
+        export LC_ALL=${available:-C}
+    fi
 }
-
-function podkluchenie_repozitoria_epel_centos7 {
-razryadnost_versia_OS
-Epel=`yum repolist | grep epel | head -1 | awk -F '*' '{print $2}' | awk -F ':' '{print $1}' | sed s/' '//g`
-if [ "$Epel" != 'epel' ]; then
-        yum -y install yum-utils yum-priorities
-        yum -y install epel-release
-fi
+# Включает экранное меню в подходящем терминале и назначает восстановление экрана при выходе.
+ui_open() {
+    local glyph=─
+    [[ $ui != text && -t 0 && -t 1 && -t 2 && ${TERM:-dumb} != dumb ]] || return 0
+    ui_size
+    (( ${#glyph} == 1 && rows >= 12 && cols >= 52 )) || return 0
+    # Значение должно остаться доступно ловушке EXIT после возврата из main.
+    tty_state=$(stty -g) || return 0
+    ui=tui
+    trap ui_close EXIT
+    trap 'exit 130' INT TERM HUP
+    printf '\033[?1049h\033[0;37;44m\033[2J' >&2
 }
-
-function podkluchenie_repozitoria_remi_centos6 {
-razryadnost_versia_OS
-rem=`yum repolist | grep remi | tail -1 | awk '{print $1}'`
-if [ "$rem" != 'remi-safe' ]
-        then
-        rpm --import http://rpms.famillecollet.com/RPM-GPG-KEY-remi
-        rpm -ivh http://rpms.famillecollet.com/enterprise/remi-release-6.rpm
-fi
+# Закрепляет заголовок и подсказку, оставляя середину экрана для прокрутки журнала команд.
+ui_work() {
+    screen_ready || return 0
+    local status=${1:-Выполнение} hint=${2:-Журнал команд} end
+    ui_size
+    end=$((rows-2))
+    {
+        printf '\033[r\033[0;37;44m'
+        printf '\033[H\033[1;33;44m  %s\033[0;37;44m\033[K' "${section:0:cols-3}"
+        printf '\033[2;1H\033[0;30;47m  %s\033[K' "${status:0:cols-3}"
+        printf '\033[%d;1H\033[0;37;44m\033[2K\033[%d;1H  %s\033[K' "$((rows-1))" "$rows" "${hint:0:cols-3}"
+        printf '\033[0m\033[3;%dr\033[%d;1H\033[?25h' "$end" "$end"
+    } >&2
 }
-
-function podkluchenie_repozitoria_remi_centos7 {
-razryadnost_versia_OS
-rem=`yum repolist | grep remi | tail -1 | awk '{print $1}'`
-if [ "$rem" != 'remi-safe' ]
-        then
-        rpm --import http://rpms.famillecollet.com/RPM-GPG-KEY-remi
-        rpm -ivh http://rpms.famillecollet.com/enterprise/remi-release-7.rpm
-fi
+# Показывает итог операции и ждёт Enter или Esc, чтобы пользователь успел прочитать журнал.
+ui_result() {
+    local key
+    ui_work "$1" 'Enter — вернуться в главное меню'
+    while IFS= read -rsn1 key; do [[ -z $key || $key == $'\e' ]] && return 0; done
+    exit 130
 }
-
-
-function ustanovka_apache_centos6 {
-razryadnost_versia_OS
-proverka_ustanovlennogo_PO
-if [ "$ap" == 'n' ]
-        then
-        echo -e "${GREEN}Apache не установлен, установить?  y/n ?${NORMAL}"
-        read otv_apach
-                if [ "$otv_apach" == 'y' ]
-                        then
-                        podkluchenie_repozitoria_epel_centos6
-                        echo ""
-                        echo ""
-                        echo -e "${RED}Мы ОТКЛЮЧИЛИ SELINUX чтобы можно было устаовить mod_fcgid${NORMAL}"
-                        echo ""
-                        echo ""
-                        echo -e "${RED}После отключения SELINUX нужно перезагрузить сервер, чтобы изменения вступили в силу ${NORMAL}"
-                        echo ""
-                        echo ""
-                        sed -i 's/SELINUX=enforcing/SELINUX=disabled/g' /etc/selinux/config
-
-                        # В файле /etc/selinux/config была заменена строка SELINUX=enforcing на SELINUX=disabled
-
-                        yum -y install httpd mod_fcgid
-                        sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:80|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|#NameVirtualHost \*:80|NameVirtualHost \*:80|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|ServerTokens OS|ServerTokens ProductOnly|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|ServerSignature On|ServerSignature Off|' /etc/httpd/conf/httpd.conf
-                        # ставим mod_rpaf, чтобы в логе Apache отображались корректные IP, а не 127.0.0.1
-
-#                        yum -y install httpd-devel gcc
-#                        echo "178.236.176.177 stderr.net" >> /etc/hosts
-#                        wget http://stderr.net/apache/rpaf/download/mod_rpaf-0.6.tar.gz
-#                        tar zxvf mod_rpaf-0.6.tar.gz
-#                        rm -rf mod_rpaf-0.6.tar.gz
-#                        sed -i '/178.236.176.177 stderr.net/ d' /etc/hosts
-#                        cd mod_rpaf-0.6
-#                        apxs -i -c -n mod_rpaf-2.0.so mod_rpaf-2.0.c
-
-                        yum -y install httpd-devel gcc gcc-c++ unar
-                        wget wget http://seak.ru/filez/mod_rpaf_2.0c_apache2.4.7.rar
-#                        wget http://abcname.com.ua/torrent/mod_rpaf.tar.gz
-#                        tar xzf mod_rpaf.tar.gz
-			unar mod_rpaf_2.0c_apache2.4.7.rar
-#                        rm -rf mod_rpaf.tar.gz
-			rm -rf mod_rpaf_2.0c_apache2.4.7.rar
-#                        cd mod_rpaf-0.6
-			cd mod_rpaf_2.0c
-                        apxs -i -c -n mod_rpaf-2.0.so mod_rpaf-2.0.c
-echo "LoadModule rpaf_module modules/mod_rpaf-2.0.so
-# mod_rpaf configuration
-RPAFenable On
-RPAFsethostname On
-RPAFproxy_ips 127.0.0.1
-RPAFheader X-Forwarded-For" > /etc/httpd/conf.d/mod_rpaf.conf
-                        chkconfig httpd on
-                        service httpd start
-                                else
-                                exit 1;
-                fi
-fi
+# Разбирает нажатие клавиши и переводит управляющие последовательности терминала в команды меню.
+ui_key() {
+    local seq= part
+    IFS= read -rsn1 key || exit 130
+    [[ $key == $'\e' ]] || return 0
+    while IFS= read -rsn1 -t 0.15 part; do
+        seq+=$part
+        [[ $seq == '[' || $seq == O || $seq =~ ^\[[0-9]+$ ]] || break
+    done
+    case $seq in
+        '') key=esc ;;
+        '[A'|OA) key=up ;; '[B'|OB) key=down ;;
+        '[C'|OC) key=right ;; '[D'|OD) key=left ;;
+        '[H'|OH|'[1~') key=home ;; '[F'|OF|'[4~') key=end ;;
+        '[5~') key=prev ;; '[6~') key=next ;; '[3~') key=del ;;
+        '[Z') key=$'\t' ;; *) key=ignore ;;
+    esac
 }
-
-function ustanovka_apache_centos7 {
-razryadnost_versia_OS
-proverka_ustanovlennogo_PO
-if [ "$ap" == 'n' ]
-        then
-        echo -e "${GREEN}Apache не установлен, установить?  y/n ?${NORMAL}"
-        read otv_apach
-                if [ "$otv_apach" == 'y' ]
-                        then
-                        podkluchenie_repozitoria_epel_centos7
-                        echo ""
-                        echo ""
-                        echo -e "${RED}Мы ОТКЛЮЧИЛИ SELINUX чтобы можно было устаовить mod_fcgid${NORMAL}"
-                        echo ""
-                        echo ""
-                        echo -e "${RED}После отключения SELINUX нужно перезагрузить сервер, чтобы изменения вступили в силу ${NORMAL}"
-                        echo ""
-                        echo ""
-                        sed -i 's/SELINUX=enforcing/SELINUX=disabled/g' /etc/selinux/config
-
-                        # В файле /etc/selinux/config была заменена строка SELINUX=enforcing на SELINUX=disabled
-
-                        yum -y install httpd mod_fcgid
-                        sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:80|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|#NameVirtualHost \*:80|NameVirtualHost \*:80|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|ServerTokens OS|ServerTokens ProductOnly|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|ServerSignature On|ServerSignature Off|' /etc/httpd/conf/httpd.conf
-                        # ставим mod_rpaf, чтобы в логе Apache отображались корректные IP, а не 127.0.0.1
-
-                        yum -y install httpd-devel gcc gcc-c++ unar
-
-
-                        wget wget http://seak.ru/filez/mod_rpaf_2.0c_apache2.4.7.rar
-                        unar mod_rpaf_2.0c_apache2.4.7.rar
-                        cd mod_rpaf_2.0c
-                        apxs -i -c -n mod_rpaf-2.0.so mod_rpaf-2.0.c
-#			wget http://abcname.com.ua/torrent/mod_rpaf.tar.gz
-#                        tar xzf mod_rpaf.tar.gz
-#                        rm -rf mod_rpaf.tar.gz
-			sed -i 's|remote_ip|client_ip|g' $p/mod_rpaf_2.0c/mod_rpaf.c
-			sed -i 's|remote_ip|client_ip|g' $p/mod_rpaf_2.0c/mod_rpaf-2.0.c	
-			sed -i 's|remote_addr|client_addr|g' $p/mod_rpaf_2.0c/mod_rpaf.c
-                        sed -i 's|remote_addr|client_addr|g' $p/mod_rpaf_2.0c/mod_rpaf-2.0.c
-			cd $p/mod_rpaf_2.0c
-			apxs -i -c -n mod_rpaf-2.0.so mod_rpaf-2.0.c
-echo "LoadModule rpaf_module modules/mod_rpaf-2.0.so
-# mod_rpaf configuration
-RPAFenable On
-RPAFsethostname On
-RPAFproxy_ips 127.0.0.1
-RPAFheader X-Forwarded-For" > /etc/httpd/conf.d/mod_rpaf.conf
-                        systemctl enable httpd
-                        systemctl start httpd
-                                else
-                                exit 1;
-                fi
-fi
+# Переносит текст вопроса по ширине окна, по возможности сохраняя слова целиком.
+wrap_text() {
+    local text=$1 n
+    while (( ${#text} > span )); do
+        n=$span
+        while (( n > 0 )) && [[ ${text:n:1} != ' ' ]]; do n=$((n-1)); done
+        (( n )) || n=$span
+        lines+=("${text:0:n}")
+        text=${text:n}
+        text=${text# }
+    done
+    if [[ $text ]]; then lines+=("$text"); fi
 }
-
-function ustanovka_nginx_centos6 {
-razryadnost_versia_OS
-proverka_ustanovlennogo_PO
-if [[ "$ap" == 'y' && "$ng" == 'n' ]];
-        then
-        echo -e "${GREEN}Nginx не установлен, установить?  y/n ?${NORMAL}"
-        read otv_nginx
-                if [ "$otv_nginx" == 'y' ]
-                        then
-                        ng_rep=`yum repolist | grep nginx | awk '{print $1}'`
-                                if [ "$ng_rep" != 'nginx' ]
-                                        then
-                                        rpm -ivh http://nginx.org/packages/centos/6/noarch/RPMS/nginx-release-centos-6-0.el6.ngx.noarch.rpm
-                                        ng_rep=`yum repolist | grep nginx | awk '{print $1}'`
-                                fi
-                                if [ "$ng_rep" == 'nginx' ]
-                                        then
-                                        yum -y install nginx
-                                        #Создаём резервную копию конфиг файлов apache и nginx
-
-                                        cp /etc/httpd/conf/httpd.conf /etc/httpd/conf/httpd.conf.bkp
-                                        mv /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bkp
-
-                                        #Меняем порты
-                                        sed -i 's|^Listen 80$|Listen 8080|' /etc/httpd/conf/httpd.conf
-                                        sed -i 's|^#ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-                                        sed -i 's|^#NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-                                        sed -i 's|^ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-                                        sed -i 's|^NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-echo "user  nginx;
-worker_processes  1;
-error_log  /var/log/nginx/error.log warn;
-pid        /var/run/nginx.pid;
-
-events {
-    worker_connections  1024;
-}
-
-http {
-    include       /etc/nginx/mime.types;
-    default_type  application/octet-stream;
-
-    log_format  main  '\$remote_addr - \$remote_user [\$time_local] \"\$request\" '
-                      '\$status \$body_bytes_sent \"\$http_referer\" '
-                      '\"\$http_user_agent\" \"\$http_x_forwarded_for\"';
-
-        access_log  /var/log/nginx/access.log  main;
-        error_log /var/log/nginx/error.log;
-
-        client_max_body_size 50m;
-
-        sendfile on;
-        tcp_nopush on;
-        server_tokens off;
-        keepalive_timeout 65;
-#gzip on;
-        proxy_redirect off;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-
-    include /etc/nginx/conf.d/*.conf;
-
-        server {
-    listen 80 default;
-    location ~ /.ht {
-        deny all;
-    }
-    location / {
-       proxy_pass http://127.0.0.1:8080;
-    }
-    error_page 404 /404.html;
-       location = /404.html {
-       root /usr/share/nginx/html;
-    }
-    error_page 500 502 503 504 /50x.html;
-       location = /50x.html {
-       root /usr/share/nginx/html;
-    }
-}
-}" > /etc/nginx/nginx.conf
-                                        chkconfig nginx on
-                                        service httpd restart
-                                        service nginx start
-                                fi
-                                #Закоменченные else exit 1; нужны для того, чтобы можно было работать как при связке apache nginx так и на голом apache
-                                #else
-                                #exit 1;
-                fi
-fi
-}
-
-
-function ustanovka_nginx_centos7 {
-razryadnost_versia_OS
-proverka_ustanovlennogo_PO
-if [[ "$ap" == 'y' && "$ng" == 'n' ]];
-        then
-        echo -e "${GREEN}Nginx не установлен, установить?  y/n ?${NORMAL}"
-        read otv_nginx
-                if [ "$otv_nginx" == 'y' ]
-                        then
-			podkluchenie_repozitoria_epel_centos7
-                        yum -y install nginx
-                        #Создаём резервную копию конфиг файлов apache и nginx
-                        cp /etc/httpd/conf/httpd.conf /etc/httpd/conf/httpd.conf.bkp
-                        mv /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bkp
-                        #Меняем порты
-                        sed -i 's|^Listen 80$|Listen 8080|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|^#ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|^#NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|^ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-                        sed -i 's|^NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-echo "user  nginx;
-worker_processes  1;
-error_log  /var/log/nginx/error.log warn;
-pid        /var/run/nginx.pid;
-
-events {
-    worker_connections  1024;
-}
-
-http {
-    include       /etc/nginx/mime.types;
-    default_type  application/octet-stream;
-
-    log_format  main  '\$remote_addr - \$remote_user [\$time_local] \"\$request\" '
-                      '\$status \$body_bytes_sent \"\$http_referer\" '
-                      '\"\$http_user_agent\" \"\$http_x_forwarded_for\"';
-
-        access_log  /var/log/nginx/access.log  main;
-        error_log /var/log/nginx/error.log;
-
-        client_max_body_size 50m;
-
-        sendfile on;
-        tcp_nopush on;
-        server_tokens off;
-        keepalive_timeout 65;
-#gzip on;
-        proxy_redirect off;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-
-    include /etc/nginx/conf.d/*.conf;
-
-        server {
-    listen 80 default;
-    location ~ /.ht {
-        deny all;
-    }
-    location / {
-       proxy_pass http://127.0.0.1:8080;
-    }
-    error_page 404 /404.html;
-       location = /404.html {
-       root /usr/share/nginx/html;
-    }
-    error_page 500 502 503 504 /50x.html;
-       location = /50x.html {
-       root /usr/share/nginx/html;
-    }
-}
-}" > /etc/nginx/nginx.conf
-                                systemctl enable nginx
-                                systemctl restart httpd
-                                systemctl restart nginx
-                                fi
-                                #Закоменченные else exit 1; нужны для того, чтобы можно было работать как при связке apache nginx так и на голом apache
-                                #else
-                                #exit 1;
-fi
-
-}
-
-function ustanovka_mysql_centos6 {
-razryadnost_versia_OS
-if [ "$mys" == 'n' ]
-        then
-        echo -e "${GREEN}Mysql не установлен, установить?  y/n ?${NORMAL}"
-        read otv_mysql
-                if [ "$otv_mysql" == 'y' ]
-                        then
-                        clear
-                        echo -e "${YELLOW}Какую версию MYSQL Вы хотите установить:${NORMAL}"
-                        echo -e "${WHITE}\"1\"${NORMAL} = ${RED}5.1${NORMAL}"
-                        echo -e "${WHITE}\"2\"${NORMAL} = ${RED}5.5${NORMAL}"
-                                read otv_ver_mysql
-                                case $otv_ver_mysql in
-                                1)
-                                sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo 2>/dev/null
-                                yum -y install mysql mysql-server
-                                chkconfig mysqld on
-                                service mysqld start
-                                ;;
-                                2)
-                                podkluchenie_repozitoria_remi_centos6
-                                sed -i '10c\enabled=1\' /etc/yum.repos.d/remi.repo
-                                yum -y install mysql mysql-server
-                                chkconfig mysqld on
-                                service mysqld start
-                                sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo
-                                ;;
-                                esac
-                        echo ""
-                        echo -e "${YELLOW}Произведём первоначальную настройку${NORMAL}"
-                        echo ""
-                        service mysqld restart
-                        /usr/bin/mysql_secure_installation
-                        else
-                        #exit 1;
-			echo ""
-                fi
-fi
-}
-
-
-function ustanovka_mysql_centos7 {
-razryadnost_versia_OS
-if [ "$mys" == 'n' ]
-        then
-        echo -e "${GREEN}Mysql не установлен, установить?  y/n ?${NORMAL}"
-        read otv_mysql
-                if [ "$otv_mysql" == 'y' ]
-                        then
-                        clear
-                        echo -e "${YELLOW}Какую версию MYSQL Вы хотите установить:${NORMAL}"
-                        echo -e "${WHITE}\"1\"${NORMAL} = ${RED}mariadb-5.5${NORMAL}"
-                        echo -e "${WHITE}\"2\"${NORMAL} = ${RED}mysql-5.7${NORMAL}"
-                                read otv_ver_mysql
-                                case $otv_ver_mysql in
-                                1)
-                                yum -y install mysql mariadb-server
-                                systemctl enable mariadb
-                                systemctl start mariadb
-				echo -e "${GREEN}При запросе пароля, нажмите ENTER:${NORMAL}"
-                                ;;
-                                2)
-                                wget https://dev.mysql.com/get/mysql57-community-release-el7-9.noarch.rpm
-				rpm -ivh mysql57-community-release-el7-9.noarch.rpm
-				yum install -y mysql mysql-server
-				systemctl enable mysqld
-                                systemctl start mysqld
-				echo -e "${GREEN}Временный пароль указанный при создании:${NORMAL}"
-				sleep 2
-				grep 'temporary password is generated' /var/log/mysqld.log | awk '{print $11}'
-                                ;;
-                                esac
-                        echo ""
-                        echo -e "${YELLOW}Произведём первоначальную настройку${NORMAL}"
-                        echo ""
-                        /usr/bin/mysql_secure_installation
-                        else
-#                        exit 1;
-			echo ""
-                fi
-fi
-}
-
-function ustanovka_PHP_centos6 {
-razryadnost_versia_OS
-#proverka_ustanovlennogo_PO
-if [ "$ph" == 'n' ]
-        then
-        echo -e "${GREEN}PHP не установлен, установить?  y/n ?${NORMAL}"
-        read otv_php
-                if [ "$otv_php" == 'y' ]
-                        then
-                        echo ""
-                        echo -e "${YELLOW}Какую версию PHP Вы хотите установить:${NORMAL}"
-                        echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}PHP.5.3${NORMAL}"
-                        echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}PHP.5.4${NORMAL}"
-                        echo -e "${WHITE}\"3\"${NORMAL} = ${YELLOW}PHP.5.5${NORMAL}"
-                        echo -e "${WHITE}\"4\"${NORMAL} = ${YELLOW}PHP.5.6${NORMAL}"
-			echo -e "${WHITE}\"5\"${NORMAL} = ${YELLOW}PHP.7.0${NORMAL}"
-			echo -e "${WHITE}\"6\"${NORMAL} = ${YELLOW}PHP.7.1${NORMAL}"
-			echo -e "${WHITE}\"7\"${NORMAL} = ${YELLOW}PHP.7.2${NORMAL}"
-                        read otv_ver
-                        case $otv_ver in
-                        1)
-			podkluchenie_repozitoria_epel_centos6
-                        rem=`yum repolist | grep remi | tail -1 | awk '{print $1}'`
-                        # Данное условие нужно, в случае если репозиторий remi уже был подключен и какую-то версию PHP уже ставили
-                        if [ "$rem" == 'remi-safe' ]
-                        then
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        fi
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        2)
-                        podkluchenie_repozitoria_epel_centos6
-                        podkluchenie_repozitoria_remi_centos6
-
-                        #установка php5.4
-                        sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '10c\enabled=1\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-			yum-config-manager --enable remi-php54
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        3)
-                        podkluchenie_repozitoria_epel_centos6
-			podkluchenie_repozitoria_remi_centos6
-
-                        #установка php5.5
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=1\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-			yum-config-manager --enable remi-php55
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        4)
-			podkluchenie_repozitoria_epel_centos6
-                        podkluchenie_repozitoria_remi_centos6
-
-                        #установка php5.6
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=1\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-			yum-config-manager --enable remi-php56
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-			;;
-			5)
-			podkluchenie_repozitoria_epel_centos6
-                        podkluchenie_repozitoria_remi_centos6
-			#установка php7.0
-			sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-			yum-config-manager --enable remi-php70
-			yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-			6)
-			podkluchenie_repozitoria_epel_centos6
-                        podkluchenie_repozitoria_remi_centos6
-			#установка php7.1
-			sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php71
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-			7)
-			podkluchenie_repozitoria_epel_centos6
-                        podkluchenie_repozitoria_remi_centos6
-                        #установка php7.2
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php72
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-			;;
-                        esac
-                                        echo ""
-                                        echo -e "${YELLOW}В каком режиме PHP должен работать?${NORMAL}"
-                                        echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}Как модуль apache${NORMAL}"
-                                        echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}Как Fastcgi${NORMAL} ${RED}(Рекомендуется)${NORMAL}"
-                                        read otv_rez_rab
-                                        if [ "$otv_rez_rab" == '2' ]
-                                                then
-                                                yum -y install php-cgi mod_fcgid
-                                                mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp
-echo " # This is the Apache server configuration file for providing FastCGI support
-# through mod_fcgid
-#
-# Documentation is available at
-# http://httpd.apache.org/mod_fcgid/mod/mod_fcgid.html
-LoadModule fcgid_module modules/mod_fcgid.so
-# Use FastCGI to process .fcg .fcgi & .fpl scripts
-AddHandler fcgid-script fcg fcgi fpl
-# Sane place to put sockets and shared memory file
-FcgidIPCDir /var/run/mod_fcgid
-FcgidProcessTableFile /var/run/mod_fcgid/fcgid_shm
-DirectoryIndex index.php
-PHP_Fix_Pathinfo_Enable 1
-FcgidMaxRequestLen 50000000" > /etc/httpd/conf.d/fcgid.conf
-                                                sed -i 's/;cgi.fix_pathinfo=1/cgi.fix_pathinfo=1/g' /etc/php.ini
-                                                echo ""
-                                                echo "Wrapper будет добавлен при создании домена, так как владелец должен соответсвовать пользователю под которым будет работать сайт"
-                                                echo ""
-                                                else
-                                                mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp #переименовываем так как в виртуалхосте всё равно будем подключать php5_module
-                                                echo ""
-                                                echo "OK PHP  будет работать как модуль apache"
-                                                echo ""
-                                        fi
-                                else
-                                exit 1;
-                fi
-fi
-}
-
-
-function ustanovka_PHP_centos7 {
-razryadnost_versia_OS
-#proverka_ustanovlennogo_PO
-if [ "$ph" == 'n' ]
-        then
-        echo -e "${GREEN}PHP не установлен, установить?  y/n ?${NORMAL}"
-        read otv_php
-                if [ "$otv_php" == 'y' ]
-                        then
-                        echo ""
-                        echo -e "${YELLOW}Какую версию PHP Вы хотите установить:${NORMAL}"
-                        echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}PHP.5.4${NORMAL}"
-                        echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}PHP.5.5${NORMAL}"
-                        echo -e "${WHITE}\"3\"${NORMAL} = ${YELLOW}PHP.5.6${NORMAL}"
-                        echo -e "${WHITE}\"4\"${NORMAL} = ${YELLOW}PHP.7.0${NORMAL}"
-                        echo -e "${WHITE}\"5\"${NORMAL} = ${YELLOW}PHP.7.1${NORMAL}"
-                        echo -e "${WHITE}\"6\"${NORMAL} = ${YELLOW}PHP.7.2${NORMAL}"
-                        read otv_ver
-                        case $otv_ver in
-                        1)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-
-                        #установка php5.4
-                        sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '10c\enabled=1\' /etc/yum.repos.d/
-remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/re
-mi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php54
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        2)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-
-                        #установка php5.5
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=1\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php55
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        3)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-
-                        #установка php5.6
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=1\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php56
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        4)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-                        #установка php7.0
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php70
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        5)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-                        #установка php7.1
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php71
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        6)
-                        podkluchenie_repozitoria_epel_centos7
-                        podkluchenie_repozitoria_remi_centos7
-                        #установка php7.2
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        yum-config-manager --enable remi-php72
-                        yum -y install php php-common php-cli php-devel php-gd php-mbstring php-mcrypt php-mysql php-odbc php-pdo php-soap php-tidy php-xml php-xmlrpc mod_fcgid
-                        ;;
-                        esac
-                                        echo ""
-                                        echo -e "${YELLOW}В каком режиме PHP должен работать?${NORMAL}"
-                                        echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}Как модуль apache${NORMAL}"
-                                        echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}Как Fastcgi${NORMAL} ${RED}(Рекомендуется)${NORMAL}"
-                                        read otv_rez_rab
-                                        if [ "$otv_rez_rab" == '2' ]
-                                                then
-                                                yum -y install php-cgi mod_fcgid
-                                                mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp
-echo " # This is the Apache server configuration file for providing FastCGI support
-# through mod_fcgid
-#
-# Documentation is available at
-# http://httpd.apache.org/mod_fcgid/mod/mod_fcgid.html
-LoadModule fcgid_module modules/mod_fcgid.so
-# Use FastCGI to process .fcg .fcgi & .fpl scripts
-AddHandler fcgid-script fcg fcgi fpl
-# Sane place to put sockets and shared memory file
-FcgidIPCDir /var/run/mod_fcgid
-FcgidProcessTableFile /var/run/mod_fcgid/fcgid_shm
-DirectoryIndex index.php
-PHP_Fix_Pathinfo_Enable 1
-FcgidMaxRequestLen 50000000" > /etc/httpd/conf.d/fcgid.conf
-                                                sed -i 's/;cgi.fix_pathinfo=1/cgi.fix_pathinfo=1/g' /etc/php.ini
-                                                echo ""
-                                                echo "Wrapper будет добавлен при создании домена, так как владелец должен соответсвовать пользователю под которым будет работать сайт"
-                                                echo ""
-                                                else
-                                                mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp #переименовываем так как в виртуалхосте всё равно будем подключать php5_module
-                                                echo ""
-                                                echo "OK PHP  будет работать как модуль apache"
-                                                echo ""
-                                        fi
-                                else
-                                exit 1;
-                fi
-fi
-}
-
-
-function virthost_apache_dobavlenie {
-proverka_ustanovlennogo_PO
-clear
-if [ "$ng" == 'n' ] # если ранее nginx был установлен и порт был изменён то условие ниже вернёт апач на 80 порт
-then
-sed -i 's|^Listen 8080$|Listen 80|' /etc/httpd/conf/httpd.conf
-sed -i 's|^ServerName www.example.com:8080$|ServerName www.example.com:80|' /etc/httpd/conf/httpd.conf
-sed -i 's|^NameVirtualHost \*:8080$|NameVirtualHost \*:80|' /etc/httpd/conf/httpd.conf
-sed -i 's|^#ServerName www.example.com:8080$|ServerName www.example.com:80|' /etc/httpd/conf/httpd.conf
-sed -i 's|^#NameVirtualHost \*:8080$|NameVirtualHost \*:80|' /etc/httpd/conf/httpd.conf
-fi
-
-if [ "$ng" == 'y' ]
-then
-sed -i 's|^Listen 80$|Listen 8080|' /etc/httpd/conf/httpd.conf
-sed -i 's|^ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-sed -i 's|^NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-sed -i 's|^#ServerName www.example.com:80$|ServerName www.example.com:8080|' /etc/httpd/conf/httpd.conf
-sed -i 's|^#NameVirtualHost \*:80$|NameVirtualHost \*:8080|' /etc/httpd/conf/httpd.conf
-fi
-
-echo -e "${CYAN}Введите домен${NORMAL}"
-read domen
-echo ""
-echo -e "${CYAN}Введите пользователя под которым будет работать сайт${NORMAL}"
-read user
-homedir="/var/www/$user"
-proverka_usera=`awk -F ":" '{print $1}' /etc/passwd | grep "^$user$"`
-
-if [ "$proverka_usera" != "$user" ]
-        then
-        echo ""
-        echo -e "${RED}Извините, но такого пользователя нет, добавьте его${NORMAL}"
-	echo ""
-	echo -e "Добавить ${RED} $user ${NORMAL} y/n ??"
-	read otv
-		if [[ "$otv" == 'y' ]];
-			then
-			adduser $user
-				else
-				echo "ОК добавь сам и перезапусти скрипт $0"
-			        exit 1;
-		fi
-fi
-                echo ""
-                echo -e "${CYAN}Выберите, PHP для сайта "$domen" будет работать как модуль APACHE или как FASTCGI?${NORMAL}"
-                echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}модуль Apache ${NORMAL}"
-                echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}Fastcgi ${NORMAL}"
-                read otv_rezima_raboti
-                case $otv_rezima_raboti in
-                                1)
-php7=`php -v | head -1 | awk '{print $2}' | awk -F '.' '{print $1}'`
-if [[ "$php7" != '7' ]];
-then
-echo "<VirtualHost *:$port_apache>
-ServerAdmin webmaster@$domen
-DocumentRoot $homedir/site/$domen
-ServerName $domen
-ServerAlias www.$domen
-ErrorLog $homedir/logs/$domen.error.log
-CustomLog $homedir/logs/$domen.access.log common
-        <IfModule prefork.c>
-          LoadModule php5_module modules/libphp5.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php5_module modules/libphp5-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>" > /etc/httpd/conf.d/$domen.conf
-else
-echo "<VirtualHost *:$port_apache>
-ServerAdmin webmaster@$domen
-DocumentRoot $homedir/site/$domen
-ServerName $domen
-ServerAlias www.$domen
-ErrorLog $homedir/logs/$domen.error.log
-CustomLog $homedir/logs/$domen.access.log common
-        <IfModule prefork.c>
-          LoadModule php7_module modules/libphp7.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php7_module modules/libphp7-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>" > /etc/httpd/conf.d/$domen.conf
-fi
-
-# ниже перечисленные условия, проверяют созданы ли директории/файлы и если не созданы, то создают
-if ! [ -d $homedir/site/$domen/ ]; then
-mkdir -p $homedir/site/$domen
-fi
-
-if ! [ -d $homedir/logs/ ]; then
-mkdir $homedir/logs
-fi
-
-if ! [ -f $homedir/logs/$domen.error.log ]; then
-touch $homedir/logs/$domen.error.log
-fi
-
-if ! [ -f $homedir/logs/$domen.access.log ]; then
-touch $homedir/logs/$domen.access.log
-fi
-chown -R $user:$user $homedir
-
-echo ""
-echo -e "${WHITE}Проверям синтаксис apache, если ошибок нет apache будет перезагружен${NORMAL}"
-echo ""
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax| grep 'Syntax OK'`
-if [ "$apachSyntax" == 'Syntax OK' ]
-	then
-	if [[ "$versiaOS" == "centos6" ]];
-        	then
-		service httpd restart
-	fi
-	if [[ "$versiaOS" == "centos7" ]];
-	        then
-		systemctl restart httpd
-	fi
-fi
-rm $p/peremen.syntax
-                        ;;
-                        2)
-# если при установке PHP было указано, что PHP должен работать как модуль apache, а при добавлении домена решили установить его как Fastcgi, то условие ниже всё поправит.
-                        if [ -f /etc/httpd/conf.d/php.conf ] || [ -f /etc/httpd/conf.d/php.conf.bkp ] ; then
-                                if [ "$(rpm -qa | grep php-cli | awk -F "-" '{print $1"-"$2}')" != 'php-cli' ]; then
-                                yum -y install php-cgi mod_fcgid
-                                fi
-                        if [ -f /etc/httpd/conf.d/php.conf ] ; then
-                        mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp
-                        fi
-echo " # This is the Apache server configuration file for providing FastCGI support
-# through mod_fcgid
-#
-# Documentation is available at
-# http://httpd.apache.org/mod_fcgid/mod/mod_fcgid.html
-LoadModule fcgid_module modules/mod_fcgid.so
-# Use FastCGI to process .fcg .fcgi & .fpl scripts
-AddHandler fcgid-script fcg fcgi fpl
-# Sane place to put sockets and shared memory file
-FcgidIPCDir /var/run/mod_fcgid
-FcgidProcessTableFile /var/run/mod_fcgid/fcgid_shm
-DirectoryIndex index.php
-PHP_Fix_Pathinfo_Enable 1
-FcgidMaxRequestLen 50000000" > /etc/httpd/conf.d/fcgid.conf
-                         sed -i 's/;cgi.fix_pathinfo=1/cgi.fix_pathinfo=1/g' /etc/php.ini
-                        fi
-# условие завершено
-
-echo "<VirtualHost *:$port_apache>
-ServerAdmin webmaster@$domen
-DocumentRoot $homedir/site/$domen
-ServerName $domen
-ServerAlias www.$domen
-ErrorLog $homedir/logs/$domen.error.log
-CustomLog $homedir/logs/$domen.access.log common
-        <IfModule mod_fcgid.c>
-        SuexecUserGroup $user $user
-        <Directory $homedir/site/$domen>
-        Options +ExecCGI
-        AllowOverride All
-        AddHandler fcgid-script .php
-        FCGIWrapper $homedir/php-cgi/php.cgi .php
-        Order allow,deny
-        Allow from all
-        </Directory>
-        </IfModule>
-</VirtualHost>" > /etc/httpd/conf.d/$domen.conf
-
-# ниже перечисленные условия, проверяют созданы лы директории/файлы и если не созданы, то создают
-if ! [ -d $homedir/site/$domen/ ]; then
-mkdir -p $homedir/site/$domen
-fi
-
-if ! [ -d $homedir/logs/ ]; then
-mkdir $homedir/logs
-fi
-
-if ! [ -d $homedir/php-cgi/ ]; then
-mkdir $homedir/php-cgi/
-fi
-
-if ! [ -f $homedir/logs/$domen.error.log ]; then
-touch $homedir/logs/$domen.error.log
-fi
-
-if ! [ -f $homedir/logs/$domen.access.log ]; then
-touch $homedir/logs/$domen.access.log
-fi
-
-if ! [ -f $homedir/php-cgi/php.cgi ]; then
-touch $homedir/php-cgi/php.cgi
-echo "#!/bin/sh
-PHPRC=$homedir/php-cgi/
-export PHPRC
-export PHP_FCGI_MAX_REQUESTS=500
-exec /usr/bin/php-cgi" > $homedir/php-cgi/php.cgi
-
-#В данном месте мы копируем php.ini, для того чтобы у каждого пользователя был свой (путь до php.ini указывается через параметр PHPRC, в FCGIWrapper -  php.cgi)
-cp /etc/php.ini $homedir/php-cgi/
-chmod +x $homedir/php-cgi/php.cgi
-fi
-
-chown -R $user:$user $homedir
-echo ""
-echo -e "${WHITE}Проверям синтаксис apache, если ошибок нет apache будет перезапущен${NORMAL}"
-echo ""
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax| grep 'Syntax OK'`
-if [ "$apachSyntax" == 'Syntax OK' ]
-	then
-	if [[ "$versiaOS" == "centos6" ]];
-	        then
-		service httpd restart
-	fi
-	if [[ "$versiaOS" == "centos7" ]];
-	        then
-		systemctl restart httpd
-	fi
-fi
-rm $p/peremen.syntax
-                        ;;
-                        *)
-                        ex='exit' # Данная переменная нужна для проверки, при добавлении домена.
-                        echo "БЛЯТЬ по Русcки же написано 1 или 2, хренли ты мне тут пишешь $otv_rezima_raboti"
-                        ;;
-                        esac
-}
-
-
-function virthost_nginx_dobavlenie {
-proverka_ustanovlennogo_PO
-if [[ "$fr_bk_end" == 'y' && "$ng" == 'y' ]];
-        then
-        echo ""
-        echo -e "${YELLOW}Включить gzip сжатие, на Nginx? y/n${NORMAL}"
-        read otv_gzip
-        case $otv_gzip in
-                n)
-
-echo "
-server {
-listen $port_nginx;
-server_name $domen www.$domen;
-access_log  $homedir/logs/$domen.nginx.access.log combined;
-error_log   $homedir/logs/$domen.nginx.error.log error;
-client_max_body_size 20m;
-location ~* \.(jpg|jpeg|gif|png|ico|css|zip|tgz|gz|rar|bz2|doc|xls|exe|pdf|ppt|txt|tar|wav|bmp|rtf|swf|js|html|htm|)$ {
-root $homedir/site/$domen;
-}
-location / {
-proxy_pass http://127.0.0.1:$port_apache;
-proxy_set_header Host \$http_host;
-proxy_set_header X-Real-IP \$remote_addr;
-proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-proxy_pass_header Set-Cookie;
-}
-}" > /etc/nginx/conf.d/$domen.conf
-
-# ниже перечисленные условия, проверяют созданы лы директории/файлы и если не созданы, то создают
-if ! [ -d $homedir/site/$domen/ ]; then
-mkdir -p $homedir/site/$domen
-fi
-
-if ! [ -d $homedir/logs/ ]; then
-mkdir $homedir/logs
-fi
-
-if ! [ -f $homedir/logs/$domen.nginx.error.log ]; then
-touch $homedir/logs/$domen.nginx.error.log
-fi
-
-if ! [ -f $homedir/logs/$domen.nginx.access.log ]; then
-touch $homedir/logs/$domen.nginx.access.log
-fi
-
-chown -R $user:$user $homedir
-                ;;
-                y)
-
-echo "
-server {
-listen $port_nginx;
-server_name $domen www.$domen;
-access_log  $homedir/logs/$domen.nginx.access.log combined;
-error_log   $homedir/logs/$domen.nginx.error.log error;
-client_max_body_size 20m;
-gzip on;
-gzip_buffers 16 8k;
-gzip_comp_level 4;
-gzip_min_length 1024;
-gzip_types text/css text/plain text/json text/x-js text/javascript text/xml application/json application/x-javascript application/xml application/xml+rss application/javascript;
-gzip_vary on;
-gzip_http_version 1.0;
-gzip_disable "msie6";
-location ~* \.(jpg|jpeg|gif|png|ico|css|zip|tgz|gz|rar|bz2|doc|xls|exe|pdf|ppt|txt|tar|wav|bmp|rtf|swf|js|html|htm|)$ {
-root $homedir/site/$domen;
-}
-location / {
-proxy_pass http://127.0.0.1:$port_apache;
-proxy_set_header Host \$http_host;
-proxy_set_header X-Real-IP \$remote_addr;
-proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-proxy_pass_header Set-Cookie;
-}
-}" > /etc/nginx/conf.d/$domen.conf
-
-# ниже перечисленные условия, проверяют созданы лы директории/файлы и если не созданы, то создают
-if ! [ -d $homedir/site/$domen/ ]; then
-mkdir -p $homedir/site/$domen
-fi
-
-if ! [ -d $homedir/logs/ ]; then
-mkdir $homedir/logs
-fi
-
-if ! [ -f $homedir/logs/$domen.nginx.error.log ]; then
-touch $homedir/logs/$domen.nginx.error.log
-fi
-
-if ! [ -f $homedir/logs/$domen.nginx.access.log ]; then
-touch $homedir/logs/$domen.nginx.access.log
-fi
-chown -R $user:$user $homedir
-                ;;
+# Рисует форму, обрабатывает ввод и возвращает ответ через stdout. Пароль на экране заменяет звёздочками.
+screen_form() (
+    local kind=$1 prompt=$2 help=$3 input=$4 issue=$5 key cursor=${#4} button=0
+    local width=$((cols-8)) span bar blank panel=$'\033[0;30;47m' focus=$'\033[1;33;44m'
+    local lines=() i count offset=0 ok back display start=0 field row header legend selected
+    (( width <= 76 )) || width=76
+    local left=$(((cols-width-2)/2))
+    span=$((width-4))
+    printf -v blank '%*s' "$width" ''
+    bar=${blank// /─}
+    wrap_text "$prompt"
+    header=${#lines[@]}
+    wrap_text "$help"
+    count=${#lines[@]}
+    (( count <= rows-8 )) || count=$((rows-8))
+    row=$((count+4))
+    field=$((span-1))
+    legend='Enter — принять   Tab — кнопки   Esc — отменить'
+    if [[ $kind == confirm ]]; then
+        button=1
+        legend='← →  Да / Нет   Enter — выбор   Esc — отменить'
+    fi
+    stty -echo
+    trap 'printf "\033[%d;1H\033[1J\033[2K" "$((row+3))" >&2; stty "$tty_state" 2>/dev/null || :' EXIT
+    trap 'exit 130' INT TERM HUP
+    printf '\033[r\033[0;37;44m\033[%d;1H\033[1J\033[2K' "$((row+3))" >&2
+    while true; do
+        ok=$focus back=$panel
+        if (( button )); then ok=$panel back=$focus; fi
+        {
+            printf '\033[?25l\033[1;1H\033[0;37;44m  %s\033[K' "${section:0:cols-4}"
+            printf '\033[2;%dH%s┌%s┐' "$left" "$panel" "$bar"
+            for ((i=0;i<count;i++)); do
+                selected=${lines[i+offset]}
+                printf '\033[%d;%dH%s│  ' "$((i+3))" "$left" "$panel"
+                if (( i+offset < header )); then printf '\033[0;34;47m'; fi
+                printf '%s%s%s│' "$selected" "$panel" "${blank:${#selected}+2}"
+            done
+            printf '\033[%d;%dH│%s│' "$((row-1))" "$left" "$blank"
+            if [[ $kind != confirm ]]; then
+                (( cursor >= start )) || start=$cursor
+                (( cursor <= start+field )) || start=$((cursor-field))
+                display=${input:start:field}
+                if [[ $kind == secret ]]; then display=${display//?/*}; fi
+                printf '\033[%d;%dH\033[0;37;44m%s%s%s' "$((row-1))" "$((left+3))" \
+                    "$display" "${blank:${#display}+4}" "$panel"
+            fi
+            printf '\033[%d;%dH│%s│\033[%d;%dH' "$row" "$left" "$blank" "$row" "$((left+width/2-12))"
+            if [[ $kind == confirm ]]; then
+                printf '%s<  Да  >%s       %s< Нет >' "$ok" "$panel" "$back"
+            else
+                printf '%s<  OK  >%s     %s< Отмена >' "$ok" "$panel" "$back"
+            fi
+            printf '\033[%d;%dH%s└%s┘' "$((row+1))" "$left" "$panel" "$bar"
+            printf '\033[%d;1H\033[0;37;44m  %s\033[K' "$((row+2))" "${legend:0:cols-3}"
+            if [[ $issue ]]; then
+                printf '\033[%d;1H\033[1;33;44m  %s\033[K' "$((row+3))" "${issue:0:cols-3}"
+            elif (( count < ${#lines[@]} )); then
+                printf '\033[%d;1H  PgUp / PgDn — прокрутка описания\033[K' "$((row+3))"
+            fi
+            if [[ $kind != confirm && $button == 0 ]]; then
+                printf '\033[%d;%dH\033[?25h' "$((row-1))" "$((left+3+cursor-start))"
+            fi
+        } >&2
+        ui_key
+        case $key in
+            esc) exit 125 ;;
+            '') if [[ $kind == confirm ]]; then
+                    if (( button )); then printf n; else printf y; fi
+                elif (( button )); then exit 125
+                else printf '%s' "$input"; fi
+                exit 0 ;;
+            $'\t') button=$((1-button)); continue ;;
+            prev) (( offset == 0 )) || offset=$((offset-1)); continue ;;
+            next) (( offset+count >= ${#lines[@]} )) || offset=$((offset+1)); continue ;;
         esac
-echo ""
-echo -e "${WHITE}Проверям синтаксис nginx если ошибок нет, nginx будет перезапущен${NORMAL}"
-echo ""
-nginx -t  2> $p/peremen.ng
-#echo "$ng1"
-if [[ "$(cat $p/peremen.ng  | awk -F 'nginx.conf' '{print $2}' | head -1  | sed 's/^ //')" == 'syntax is ok' && "$(cat $p/peremen.ng  | awk -F 'nginx.conf' '{print $2}' | tail -1  | sed 's/^ //')"  == 'test is successful' ]];
-	then
-	if [[ "$versiaOS" == "centos6" ]];
-	        then
-		service nginx restart
-	fi
-	if [[ "$versiaOS" == "centos7" ]];
-	        then
-		systemctl restart nginx
-	fi
-fi
-rm $p/peremen.ng
-fi
-}
-
-
-function virthost_udalenie {
-echo -e "${CYAN}Введите домен который хотите удалить${NORMAL}"
-
-read domen
-apach_conf=`find /etc/httpd/conf.d/ -name "$domen.conf" |grep -v docker`
-nginx_conf=`find /etc/nginx/conf.d/ -name "$domen.conf"`
-apache_conf_docker=`find /etc/httpd/conf.d/ -name "$domen.conf" |grep docker`
-nginx_php_fpm_conf=`find /etc/nginx/conf.d/ -name "$domen"*"" | grep -i php_fpm`
-if [ "$fr_bk_end" == 'y' ]
-then
-        if [ -f "$apach_conf" ] || [ -f "$nginx_conf" ] || [ -f "$apache_conf_docker" ] || [ -f "$nginx_php_fpm_conf" ];
-                then
-                echo ""
-                echo -e "${WHITE}Вы уверены, что хотите удалить конфиги домена $domen ${NORMAL}"
-                echo "$apach_conf"
-                echo "$nginx_conf"
-		echo "$apache_conf_docker"
-		echo "$nginx_php_fpm_conf"
-                echo ""
-                echo -e "${WHITE}y/n ?${NORMAL}"
-                read otv_p
-                       if [ "$otv_p" == 'y' ]
-                          then
-                          rm -rf $apach_conf $nginx_conf $apache_conf_docker $nginx_php_fpm_conf 2>/dev/null
-                          echo "Готово"
-                       fi
-        else
-        echo -e "${WHITE}Такой домен отсутствует, проверьте верно ли Вы его указали${NORMAL}"
+        if [[ $kind == confirm ]]; then
+            case $key in
+                left|up|y|Y|д|Д) button=0 ;;
+                right|down|n|N|н|Н) button=1 ;;
+            esac
+            continue
         fi
-fi
-
-#Данное условие нужно, в случае если nginx не был установлен
-if [[ "$fr_bk_end" == 'n' && "$ap" == 'y' ]]; then
-        if [ -f "$apach_conf" ]; then
-        echo -e "${WHITE}Вы уверены, что хотите удалить конфиг домена $domen ${NORMAL}"
-        echo "$apach_conf"
-        echo ""
-        echo -e "${WHITE}y/n ?${NORMAL}"
-        read otv_p
-                 if [ "$otv_p" == 'y' ]; then
-                    rm -rf $apach_conf
-                    echo "Готово"
-                 fi
-        else
-        echo -e "${WHITE}Такой домен отсутствует, проверьте верно ли Вы его указали${NORMAL}"
-        fi
-fi
+        button=0
+        case $key in
+            home|$'\001') cursor=0 ;; end|$'\005') cursor=${#input} ;;
+            left) (( cursor == 0 )) || cursor=$((cursor-1)) ;;
+            right) (( cursor == ${#input} )) || cursor=$((cursor+1)) ;;
+            $'\177'|$'\b')
+                if (( cursor )); then
+                    cursor=$((cursor-1))
+                    input=${input:0:cursor}${input:cursor+1}
+                fi ;;
+            del) input=${input:0:cursor}${input:cursor+1} ;;
+            $'\025') input= cursor=0 ;;
+            [[:print:]]) input=${input:0:cursor}$key${input:cursor}; cursor=$((cursor+1)) ;;
+        esac
+    done
+)
+# Проверяет ответ по типу поля. Текст в issue объясняет, что нужно исправить.
+check_input() {
+    local part parts
+    case $1 in
+        account) [[ $reply =~ ^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$ ]] || issue='Имя должно начинаться с буквы или _ и содержать до 32 знаков.' ;;
+        domain)
+            reply=${reply,,}
+            [[ $reply == *.* && $reply != *. && $reply != *..* && ${#reply} -le 253 ]] || issue='Укажите полное имя домена, например example.org.'
+            IFS=. read -ra parts <<< "$reply"
+            for part in "${parts[@]}"; do
+                [[ $part =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || issue='Проверьте имя. Допустимы латиница, цифры и дефис.'
+            done ;;
+        path)
+            if [[ $reply =~ ^/[[:alnum:]_./\ -]+$ && $reply != *..* ]]; then
+                reply=$(readlink -m -- "$reply")
+                [[ $reply != / && $reply =~ ^/[[:alnum:]_./\ -]+$ ]] || issue='Укажите каталог ниже корня файловой системы.'
+            else issue='Нужен абсолютный путь без .. и спецсимволов.'; fi ;;
+        php_version) [[ $reply =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || issue='Укажите все три числа, например 8.5.2.' ;;
+        size) [[ ! $reply || $reply =~ ^[1-9][0-9]{0,4}$ ]] || issue='Введите число от 1 до 99999 или оставьте поле пустым.' ;;
+        db) [[ $reply =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$ ]] || issue='Проверьте имя базы. Допускается от 1 до 64 знаков.' ;;
+        secret) [[ $reply ]] || issue='Пароль не может быть пустым.' ;;
+        share) [[ $reply =~ ^[[:alnum:]_][[:alnum:]_.\ -]*$ && $reply != global ]] || issue='Недопустимое сетевое имя.' ;;
+        workgroup) [[ ! $reply || $reply =~ ^[a-zA-Z0-9_-]{1,15}$ ]] || issue='Для рабочей группы допустимо до 15 знаков.' ;;
+        endpoint) [[ $reply =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || issue='Введите IPv4 или DNS-имя сервера.' ;;
+        client) [[ $reply =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ && $reply != server && $reply != ca ]] || issue='Имя клиента недопустимо или зарезервировано.' ;;
+        ftp) [[ $reply =~ ^[a-zA-Z0-9_-]+$ ]] && grep -q "^$reply:" "$users" || issue='Логин не найден.' ;;
+    esac
 }
-
-function rabota_s_bazoi {
-if [[ "$mys" == 'y' ]] ;
-then
-echo -e "${CYAN}Создать/удалить базу данных или изменить пароль для пользователя?${NORMAL}"
-echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}Создать ${NORMAL}"
-echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}Удалить ${NORMAL}"
-echo -e "${WHITE}\"3\"${NORMAL} = ${YELLOW}Изменить ${NORMAL}"
-echo -e "${WHITE}\"4\"${NORMAL} = ${YELLOW}Показать базы ${NORMAL}"
-echo -e "${WHITE}\"5\"${NORMAL} = ${YELLOW}Ничего не делать ${NORMAL}"
-read otv_base
-case $otv_base in
-        1)
-        echo -e "${CYAN}Введите имя создаваемой базы${NORMAL}"
-        read db1
-        echo -e "${CYAN}Введите имя пользователя базы${NORMAL}"
-        read username_db
-        echo -e "${CYAN}Укажите пароль для пользователя $username_db базы $db ${NORMAL}"
-        read pass_user
-        user=`echo $username_db`
-        pass=`echo $pass_user`
-        db=`echo $db1`
-        zapr="CREATE DATABASE $db;"
-        zapr2="CREATE USER '$user'@'localhost' IDENTIFIED BY '$pass';"
-        zapr3="GRANT ALL PRIVILEGES ON $db.* TO $user@localhost;"
-        echo ""
-        echo -e "${CYAN}Введите пароль от ROOT mysql${NORMAL}"
-mysql -u root -p << EOF
-$zapr
-$zapr2
-$zapr3
-FLUSH PRIVILEGES ;
-EOF
-        ;;
-        2)
-        zapr1="show databases;"
-        echo -e "${CYAN}Ниже предоставлен список всех баз${NORMAL}"
-        echo ""
-mysql -u root -p << EOF
-$zapr1
-EOF
-        echo ""
-        echo -e "${CYAN}Введите имя удаляемой базы${NORMAL}"
-        read db1
-        echo ""
-        echo -e "${CYAN}Ниже предоставлен список всех пользователей${NORMAL}"
-        echo ""
-        zapr3="SELECT User,Host FROM mysql.user;"
-mysql -u root -p << EOF
-$zapr3
-EOF
-        echo ""
-        echo -e "${CYAN}Введите имя пользователя базы${NORMAL}"
-        read username_db
-        user=`echo $username_db`
-        db=`echo $db1`
-        zapr="DROP DATABASE $db;"
-        zapr2="DROP USER '$user'@'localhost';"
-        echo -e "${CYAN}Введите пароль от ROOT mysql${NORMAL}"
-mysql -u root -p << EOF
-$zapr
-$zapr2
-FLUSH PRIVILEGES ;
-EOF
-        ;;
-        3)
-        echo -e "${CYAN}Введите имя пользователя базы${NORMAL}"
-        read username_db
-        user=`echo $username_db`
-        echo -e "${CYAN}Укажите новый пароль для пользователя $username_db ${NORMAL}"
-        read pass_user
-        pass=`echo $pass_user`
-        zapr="update mysql.user set password=PASSWORD('$pass') where User='$user';"
-        echo -e "${CYAN}Введите пароль от ROOT mysql${NORMAL}"
-mysql -u root -p << EOF
-$zapr
-FLUSH PRIVILEGES ;
-EOF
-        ;;
-        4)
-        zapr="show databases;"
-mysql -u root -p << EOF
-$zapr
-EOF
-        ;;
-        5|*)
-        echo "Ok"
-        ;;
-esac
-#изменить пароль для пользователя update mysql.user set password=PASSWORD('NEW-PASSWORD-HERE') where User='John';
-#удалить пользователя DROP USER 'testuser'@'localhost';
-#удалить базу данных drop database test;
-#создать пользователя CREATE USER "$username_db"@"localhost" IDENTIFIED BY "$pass_user";
-#дать полные права пользователю к базе GRANT ALL PRIVILEGES ON "$db".* TO "$username_db"@"localhost";
-#FLUSH PRIVILEGES;
-fi
-}
-#############################################################
-
-#############################################################
-function razmer_zagruzaemogo_faila {
-echo ""
-echo -e "${YELLOW}Какой размер файла сможет загружать данный пользователь через админку сайта?${NORMAL}"
-echo -e "${CYAN}Размер указывайте в Mb${NORMAL}"
-read razmer
-#правим php.ini пользовательский
-# устанавливаем upload_max_filesize
-nomer_up_max=`cat -n $homedir/php-cgi/php.ini | grep upload_max_filesize | awk '{print $1}'`
-#заменяем данную строку
-sed -i "${nomer_up_max}c upload_max_filesize = ${razmer}M" $homedir/php-cgi/php.ini
-# устанавливаем post_max_size
-nomer_post_max=`cat -n $homedir/php-cgi/php.ini | grep post_max_size | awk '{print $1}'`
-sed -i "${nomer_post_max}c post_max_size = ${razmer}M" $homedir/php-cgi/php.ini
-
-
-# устанавливаем client_max_body_size у nginx
-if [ "$ex" != 'exit' ]
-                then
-                nomer_max_body=`cat -n /etc/nginx/conf.d/$domen.conf | grep client_max_body_size | awk '{print $1}'`
-                sed -i "${nomer_max_body}c client_max_body_size ${razmer}m;" /etc/nginx/conf.d/$domen.conf
-fi
-
-# устанавливаем FcgidMaxRequestLen для fastcgi
-nomer_Fcg=`cat -n /etc/httpd/conf.d/fcgid.conf | grep FcgidMaxRequestLen | awk '{print $1}'`
-razmer2="1000000"
-razmer_itog="$(($razmer * $razmer2))"
-ishodnij_razmer=`cat -n /etc/httpd/conf.d/fcgid.conf | grep FcgidMaxRequestLen | awk '{print $3}'`
-if [[ "$ishodnij_razmer" -gt "$razmer_itog" ]]; # если исходное значение больше устанавливаемого то не изменяем его
-        then
-        service nginx restart
-        service httpd restart
-                else
-                sed -i "${nomer_Fcg}c FcgidMaxRequestLen ${razmer_itog}" /etc/httpd/conf.d/fcgid.conf
-                service nginx restart
-                service httpd restart
-fi
-}
-
-function ustanovka_alternativnih_wersij_php {
-rem=`yum repolist | grep remi | tail -1 | awk '{print $1}'`
-                        # Данное условие нужно, в случае если репозиторий remi уже был подключен и какую-то версию PHP уже ставили
-                        if [ "$rem" == 'remi-safe' ]
-                        then
-                        sed -i '10c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '20c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '30c\enabled=0\' /etc/yum.repos.d/remi.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php54.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php70.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php71.repo && sed -i '9c\enabled=0\' /etc/yum.repos.d/remi-php72.repo
-                        fi
-
-
-mysql55=`mysql -V | awk '{print $5}' | cut -c1-3` #5.5
-
-
-
-
-versiaphp=`php -v | grep cli | awk '{print $2}' | head -1 | awk -F '.' '{print $1"."$2}'`
-case $versiaphp in
-        5.3)
-        echo ""
-        ;;
-        5.4)
-        yum-config-manager --enable remi-php54
-        ;;
-	5.5)
-	yum-config-manager --enable remi-php55
-        ;;
-        5.6)
-        yum-config-manager --enable remi-php56
-        ;;
-        7.0)
-        yum-config-manager --enable remi-php70
-        ;;
-        7.1)
-        yum-config-manager --enable remi-php71
-        ;;
-        7.2)
-        yum-config-manager --enable remi-php72
-        ;;
-esac
-
-
-
-lst="libxml2-devel httpd-devel libXpm-devel gmp-devel libicu-devel t1lib-devel aspell-devel openssl-devel libcurl-devel libjpeg-devel  libvpx-devel libpng-devel freetype-devel readline-devel libtidy-devel libxslt-devel httpd-devel libxml2 libxml2-devel openssl openssl-devel bzip2 bzip2-devel curl curl-devel libjpeg libpng libpng-devel libXpm-devel freetype-devel t1lib-devel gmp-devel libicu-devel libmcrypt libmcrypt-devel aspell-devel libtidy libtidy-devel libxslt-devel libwebp-devel gcc-c++ wget gcc libxml2-devel openssl-devel libcurl-devel libpng-devel libmcrypt-devel mysql-devel libtidy-devel libtool-ltdl-devel mhash mhash-devel glibc-headers man zip unzip php-common php-mbstring php-gd php-ldap php-odbc php-pear php-xml php-soap curl curl-devel php-xmlrpc php-snmp libjpeg-turbo-devel"
-
-rpm -qa 2>/dev/null > $p/ls.tmp
-for items in $lst
-do
-  cmd=`grep $items $p/ls.tmp`
-  if [[ "$cmd" != "" ]];
-    then
-      echo -e "$items installed ${WHITE}(установлен)${NORMAL}"
+# Запрашивает значение и записывает его в переменную вызывающей функции. В меню даёт исправить ошибку на месте.
+ask() {
+    local reply= issue= kind=${4:-text} help=${3:-} rc
+    if screen_ready; then
+        ui_size
+        while true; do
+            reply=$(screen_form "$kind" "$2" "$help" "$reply" "$issue") || {
+                rc=$?
+                ui_work
+                exit "$rc"
+            }
+            issue=
+            check_input "$kind"
+            [[ $issue ]] || break
+        done
+        ui_work
     else
-      echo -e "$items NOT installed ${RED}(не установлен)${NORMAL}"
-        yum -y install $items
-  fi
-done
-rm -rf $p/ls.tmp
+        if [[ $help ]]; then printf '%s\n' "$help" >&2; fi
+        printf '%s ' "$2" >&2
+        if [[ $kind == secret ]]; then IFS= read -rs reply || cancel; echo >&2
+        else IFS= read -r reply || cancel; fi
+        check_input "$kind"
+        [[ ! $issue ]] || fail "$issue"
+    fi
+    printf -v "$1" '%s' "$reply"
+}
+# Возвращает код 0 для «Да» и 1 для «Нет». В экранном меню по умолчанию выбрано «Нет».
+yesno() {
+    local answer
+    if screen_ready; then
+        ask answer "$1" "$2" confirm
+        [[ $answer == y ]] || return 1
+        return 0
+    fi
+    while true; do
+        ask answer "$1 [y/n]" "$2"
+        case $answer in
+            y|Y|д|Д) return 0 ;;
+            n|N|н|Н) return 1 ;;
+        esac
+    done
+}
+# Дважды запрашивает скрытый пароль и повторяет ввод, пока значения не совпадут.
+new_password() {
+    local again
+    while true; do
+        ask secret "$1" "$2" secret
+        ask again 'Повторите пароль' 'Введите тот же пароль для проверки. Символы скрыты.' secret
+        [[ $secret != "$again" ]] || return 0
+        set -- "$1" 'Пароли не совпали. Задайте пароль заново.'
+    done
+}
 
-if [[ "$mysql55" == "5.5" ]] || [[ "$mysql55" == "5.6" ]];
-        then
-        yum --enablerepo=remi install -y mysql-devel
+# === Навигация по меню ===
+# Показывает прокручиваемый список и возвращает номер пункта. Ноль означает выход из списка.
+screen_menu() (
+    local back=$1 title=$2 rows=$3 cols=$4
+    shift 4
+    local items=("$@") count=$# pos=1 first=1 button=0 digits= key
+    local width=$((cols-8)) height=$((rows-9)) i top left blank bar label color ok quit
+    local item note split php_list= max=70
+    local panel=$'\033[0;30;47m' focus=$'\033[1;33;44m' blue=$'\033[0;34;47m'
+    if [[ $title == 'Версия PHP для сайта' || $title == 'Альтернативные версии PHP' ]]; then
+        php_list=1
+        for item in "${items[@]}"; do
+            if (( ${#item}+12 > max )); then max=$((${#item}+12)); fi
+        done
+    fi
+    (( width <= max )) || width=$max
+    (( height <= count )) || height=$count
+    split=$((width/2-5))
+    top=$(((rows-height-7)/2+1))
+    left=$(((cols-width-2)/2+1))
+    printf -v blank '%*s' "$width" ''
+    bar=${blank// /─}
+    trap 'exit 130' INT TERM HUP
+    printf '\033[r\033[?25l\033[0;37;44m\033[2J' >&2
+    while true; do
+        (( pos >= first )) || first=$pos
+        (( pos < first+height )) || first=$((pos-height+1))
+        ok=$focus quit=$panel
+        if (( button )); then ok=$panel quit=$focus; fi
+        {
+            printf '\033[%d;%dH%s┌%s┐' "$top" "$left" "$panel" "$bar"
+            label=${title:0:width-4}
+            printf '\033[%d;%dH│  %s%s%s%s│' "$((top+1))" "$left" "$blue" "$label" "$panel" "${blank:${#label}+2}"
+            printf '\033[%d;%dH├%s┤' "$((top+2))" "$left" "$bar"
+            for ((i=first; i<first+height; i++)); do
+                color=$panel
+                (( pos != i )) || color=$focus
+                item=${items[i-1]}
+                label=${item%%|*}
+                # На узком экране помещаем подсказку сразу после названия.
+                if [[ $php_list && $label == 'PHP '* ]]; then
+                    note=${item#*|}
+                    if (( ${#note} > width-16 )); then
+                        note=${note//FastCGI/CGI}
+                        note=${note//PHP-FPM/FPM}
+                        note=${note/Доступны · /Можно }
+                        note=${note/из исходников/сборка}
+                        note=${note//, /\/}
+                    fi
+                    if (( ${#note} > width-16 )); then
+                        note=${note#Есть · }
+                        note=${note// · / }
+                    fi
+                    label+="  $note"
+                elif [[ $title == 'Выбор домена'* && ${#label} -gt $((width-7)) ]]; then
+                    label="${label:0:width-24}…${label: -16}"
+                elif [[ $title == 'Выбор домена'* && ( $width -lt 60 || ${#label} -ge $split ) ]]; then
+                    label+="  ${item#*|}"
+                elif [[ $width -lt 60 && $item == *'|'* && ( $label == 'PHP '* || $title == 'Установка PHP '* || $title == 'Режим PHP '* || $title == СУБД* ) ]]; then
+                    note=${item#*|}
+                    label=${label/' (сист.)'/}
+                    label=${label/Модуль Apache/Apache}
+                    note=${note/Собрано из исходников/Готовая сборка}
+                    label+="  $note"
+                elif [[ $item == *'|'* && $width -ge 60 && ${#label} -lt $split ]]; then
+                    note=${item#*|}
+                    label="$label${blank:0:split-${#label}}$note"
+                fi
+                label=${label:0:width-7}
+                printf '\033[%d;%dH│ %s%2d  %s%s%s │' "$((top+3+i-first))" "$left" \
+                    "$color" "$i" "$label" "${blank:${#label}+6}" "$panel"
+            done
+            printf '\033[%d;%dH├%s┤' "$((top+3+height))" "$left" "$bar"
+            printf '\033[%d;%dH│%s│' "$((top+4+height))" "$left" "$blank"
+            printf '\033[%d;%dH%s< Выбрать >' "$((top+4+height))" "$((left+width/2-13))" "$ok"
+            printf '\033[%d;%dH%s< %s >%s' "$((top+4+height))" "$((left+width/2+3))" "$quit" "$back" "$panel"
+            printf '\033[%d;%dH└%s┘' "$((top+5+height))" "$left" "$bar"
+            printf '\033[%d;%dH\033[0;37;44m ↑↓  1–%d  Enter  Tab  Esc/0   %d/%d  ' "$((top+6+height))" "$left" "$count" "$pos" "$count"
+        } >&2
+        ui_key
+        case $key in
+            esc) key=q ;;
+            up) key=k ;; down) key=j ;;
+            right|left) key=$'\t' ;;
+            home) pos=1 ;; end) pos=$count ;;
+            prev) pos=$((pos>height ? pos-height : 1)) ;;
+            next) pos=$((pos+height>count ? count : pos+height)) ;;
+        esac
+        case $key in
+            '')
+                if [[ $digits == invalid ]]; then printf '\a' >&2; digits=; continue; fi
+                (( button == 0 )) || pos=0
+                break ;;
+            q|Q) pos=0; break ;;
+            k) pos=$((pos==1 ? count : pos-1)) ;;
+            j) pos=$((pos==count ? 1 : pos+1)) ;;
+            $'\t') button=$((1-button)) ;;
+            [0-9])
+                [[ $digits != invalid ]] || digits=
+                digits+=$key
+                if [[ $digits == 0 ]]; then button=1; digits=; continue; fi
+                if (( digits <= count )); then
+                    pos=$digits button=0
+                else
+                    digits=invalid
+                    printf '\a' >&2
+                fi
+                continue ;;
+        esac
+        [[ $key == $'\t' ]] || button=0
+        digits=
+    done
+    printf '%s' "$pos"
+)
+# Выбирает экранный или текстовый интерфейс и сохраняет номер пункта в choice.
+pick() {
+    local back=$1 title=$2 label i
+    shift 2
+    if screen_ready; then
+        ui_size
+        choice=$(screen_menu "$back" "$title" "$rows" "$cols" "$@") || exit 130
+        if (( choice )); then
+            label=${!choice}
+            section="$title  /  ${label%%|*}"
+        fi
+        printf '\033[0m\033[2J' >&2
+        if (( choice )); then ui_work; fi
+        return 0
+    fi
+    printf '\n\033[1;36m%s\033[0m\n' "$title" >&2
+    i=0
+    for label; do printf '%2d  %s\n' "$((++i))" "${label/|/ — }" >&2; done
+    printf ' 0  %s\n' "$back" >&2
+    while true; do
+        ask choice 'Выбор>'
+        [[ $choice =~ ^(0|[1-9][0-9]*)$ && ${#choice} -le ${#i} && $choice -le $i ]] && return 0
+        echo 'Нет такого пункта' >&2
+    done
+}
+# В подменю кнопка «Назад» отменяет всё текущее действие и возвращает в главное меню.
+menu() {
+    pick Назад "$@"
+    [[ $choice != 0 ]] || cancel
+}
+# Запрашивает имя учётной записи или группы и проверяет допустимые символы.
+name() { ask "$1" "$2" "$3" account; }
+# Проверяет абсолютный путь и сохраняет его в переменной path.
+directory() { ask path "$1" "$2" path; }
+
+# === Дистрибутив, пакеты и службы ===
+# Проверяет, доступна ли команда в текущем окружении.
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# По дистрибутиву и версии задаёт имена пакетов, служб, групп и пути к конфигурациям.
+platform() {
+    os=$1 version=$2
+    case "$os:$version" in
+        centos:6|centos:7)
+            family=rpm apache=httpd actl=httpd apdir=/etc/httpd/conf.d
+            ports=/etc/httpd/conf/httpd.conf webuser=apache proxyuser=nginx
+            smb=smb nmb=nmb ftpconf=/etc/proftpd.conf admins=wheel
+            ;;
+        debian:12|debian:13|ubuntu:24.04|ubuntu:26.04)
+            family=deb apache=apache2 actl=apache2ctl apdir=/etc/apache2/sites-available
+            ports=/etc/apache2/ports.conf webuser=www-data proxyuser=www-data
+            smb=smbd nmb=nmbd ftpconf=/etc/proftpd/proftpd.conf admins=sudo
+            ;;
+        *) fail "Неподдерживаемая система ($os $version)" ;;
+    esac
+}
+# Читает сведения об ОС. На старых CentOS при отсутствии os-release использует redhat-release.
+detect() {
+    local ID= VERSION_ID= release
+    if [[ -r /etc/os-release ]]; then
+        . /etc/os-release
+    elif [[ -r /etc/redhat-release ]]; then
+        release=$(< /etc/redhat-release)
+        [[ $release =~ ^CentOS.*release[[:space:]]([67])\. ]] || fail "$release"
+        ID=centos VERSION_ID=${BASH_REMATCH[1]}
+    fi
+    [[ $ID != centos ]] || VERSION_ID=${VERSION_ID%%.*}
+    platform "$ID" "$VERSION_ID"
+}
+# Определяет, нужно ли использовать ветку Debian и Ubuntu с APT.
+deb() { [[ $family == deb ]]; }
+# Выделяет CentOS 6 с управлением службами через service и chkconfig.
+el6() { [[ $os == centos && $version == 6 ]]; }
+# Проверяет наличие конкретного пакета в локальной базе dpkg или RPM.
+installed() {
+    if deb; then
+        [[ $(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null) == installed ]]
+    else
+        rpm -q "$1" >/dev/null 2>&1
+    fi
+}
+# === Загрузка пакетов Debian и Ubuntu ===
+# Подменю работают в дочерних оболочках. Время обновления и выбор загрузчика общие для всего сеанса.
+apt_index() {
+    local f key stamp=$apt_session/index
+    key=$(for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.{list,sources}; do
+        if [[ -f $f ]]; then sha256sum "$f"; fi
+    done | sha256sum)
+    if [[ $1 != force && -s $stamp && $(<"$stamp") == "$key" && $(find "$stamp" -mmin -30 -print) ]]; then
+        return 0
+    fi
+    ui_work 'Обновление индексов APT'
+    apt-get "${apt_net[@]}" -o APT::Update::Error-Mode=any update || fail 'Не удалось обновить индексы APT. Проверьте сообщения репозиториев выше.'
+    echo "$key" > "$stamp"
+}
+# При отказе или отсутствии необходимых средств продолжаем обычную установку APT.
+apt_downloader() {
+    local flag=$apt_session/standard
+    [[ ! -e $flag ]] || return 1
+    if ! has runuser || ! id _apt >/dev/null 2>&1 ||
+        apt-config dump | grep -Ei '^Acquire::(http|https)::(Proxy|Dl-Limit)' >/dev/null; then
+        touch "$flag"
+        return 1
+    fi
+    if ! has aria2c; then
+        if ! yesno 'Включить ускоренную загрузку пакетов?' \
+            'Да — APT установит aria2. Пакеты будут загружаться параллельно с проверкой SHA-256. Нет — использовать обычную загрузку APT до выхода из скрипта.'; then
+            touch "$flag"
+            return 1
+        fi
+        ui_work 'Установка загрузчика aria2 через APT'
+        if ! DEBIAN_FRONTEND=noninteractive apt-get "${apt_net[@]}" install -y --no-remove --no-install-recommends aria2 || ! has aria2c; then
+            echo 'Не удалось установить aria2. Продолжаю через APT.'
+            touch "$flag"
+            return 1
+        fi
+    fi
+    return 0
+}
+# Зеркала добавляем только для известных публичных архивов. Источники APT на диске не меняем.
+apt_mirrors() {
+    local url=$1 path=${1#*://} suffix
+    case $path in
+        deb.debian.org/debian/pool/*|ftp.debian.org/debian/pool/*)
+            mirrors=(https://deb.debian.org https://ftp.debian.org https://cdn-fastly.deb.debian.org) ;;
+        security.debian.org/debian-security/pool/*|deb.debian.org/debian-security/pool/*)
+            mirrors=(https://security.debian.org https://deb.debian.org) ;;
+        archive.ubuntu.com/ubuntu/pool/*|??.archive.ubuntu.com/ubuntu/pool/*)
+            mirrors=(https://archive.ubuntu.com https://mirrors.kernel.org) ;;
+        security.ubuntu.com/ubuntu/pool/*|ports.ubuntu.com/ubuntu-ports/pool/*|packages.sury.org/php/pool/*|ppa.launchpadcontent.net/ondrej/php/ubuntu/pool/*)
+            mirrors=("$url"); return 0 ;;
+        *) return 1 ;;
+    esac
+    suffix=/${path#*/}
+    mirrors=("${mirrors[@]/%/$suffix}")
+}
+# APT может принять файл из кеша по размеру. Сверяем SHA-256 копии, закрытой для записи пользователю _apt.
+apt_cache_file() {
+    local from=$1 name=$2 digest=$3 copy=$apt_session/check
+    [[ -f $from && ! -L $from ]] || return 1
+    if cp -P --reflink=auto "$from" "$copy" && [[ -f $copy && ! -L $copy ]] &&
+        printf '%s  %s\n' "$digest" "$copy" | sha256sum -c --status; then
+        mv -f "$copy" "$apt_session/archives/$name"
+    else
+        rm -f -- "$copy"
+        return 1
+    fi
+}
+# Только APT выбирает версии и зависимости. Неизвестные URL и слабые контрольные суммы оставляем APT.
+apt_prefetch() {
+    local cache=$apt_session/archives inbox=$apt_session/downloads plan=$tmp/plan list=$tmp/aria
+    local uri file size hash rest mirrors=() opts=() count=0 bytes=0 rc=0 pass
+    mkdir -p "$cache" || return 1
+    if [[ ! -d $inbox ]]; then install -d -m 700 -o _apt "$inbox" || return 1; fi
+    LC_ALL=C apt-get -o Dir::Cache::archives="$cache" -o Acquire::ForceHash=sha256 \
+        --print-uris -y --no-remove install "$@" > "$plan" || return 1
+    : > "$list" && : > "$tmp/hashes" || return 1
+    while read -r uri file size hash rest; do
+        [[ $uri == \'http*\' && $size =~ ^[0-9]+$ && $hash =~ ^SHA256:[a-fA-F0-9]{64}$ ]] || continue
+        [[ $file =~ ^[a-z0-9][a-zA-Z0-9.+_%~-]*\.deb$ ]] || continue
+        uri=${uri:1:-1}
+        [[ $uri =~ ^https?://[a-zA-Z0-9./_+%~-]+$ && $uri != */../* ]] || continue
+        apt_mirrors "$uri" || continue
+        hash=${hash#*:}
+        if apt_cache_file "/var/cache/apt/archives/$file" "$file" "$hash"; then continue; fi
+        (IFS=$'\t'; printf '%s\n  out=%s\n  checksum=sha-256=%s\n' "${mirrors[*]}" "$file" "$hash") >> "$list" || return 1
+        printf '%s %s\n' "$hash" "$file" >> "$tmp/hashes" || return 1
+        bytes=$((bytes+size)) count=$((count+1))
+    done < "$plan"
+    (( count )) || return 0
+    ui_work "Загрузка пакетов — $count шт., $(((bytes+1048575)/1048576)) МиБ" 'DL — скорость   ETA — осталось времени'
+    printf 'aria2 — файлов в очереди %d. DL — скорость, ETA — оставшееся время.\n' "$count"
+    # При обрыве всех соединений перепроверяем готовые файлы и докачиваем оставшиеся части.
+    for pass in 1 2; do
+        if [[ -s $inbox/servers ]]; then opts=(--server-stat-if="$inbox/servers"); fi
+        rc=0
+        runuser -u _apt -- aria2c --no-conf --no-netrc --follow-torrent=false --follow-metalink=false \
+            -j4 -x4 -s4 -k1M --file-allocation=none --continue=true --auto-file-renaming=false --check-integrity=true \
+            --uri-selector=adaptive --server-stat-of="$inbox/servers" "${opts[@]}" \
+            --lowest-speed-limit=32K --max-tries=3 --retry-wait=1 --connect-timeout=6 --timeout=15 \
+            --enable-color=false --show-console-readout=true --summary-interval=5 --console-log-level=warn \
+            --download-result=hide --dir="$inbox" --input-file=- < "$list" || rc=$?
+        case $rc in
+            0) break ;;
+            7|130|143) exit 130 ;;
+            2|5|6|19|28|29) if (( pass == 1 )); then echo 'Повторная загрузка через новое соединение…'; fi ;;
+            *) break ;;
+        esac
+    done
+    while read -r hash file; do
+        if apt_cache_file "$inbox/$file" "$file" "$hash"; then
+            rm -f -- "$inbox/$file"
         else
-        yum install -y mysql-devel
-fi
-
-function ustanovkaPHP5.3.9 {
-if ! [ -d /opt/alt.php/php5.3.9/ ]; # начало условия (собрана пыха.5.3.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php5.3.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php5/php-5.3.9.tar.gz
-        tar xvfz php-5.3.9.tar.gz
-        cd /opt/alt.php/php-5.3.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php5.3.9/ --with-config-file-path=/opt/alt.php/php5.3.9/ --with-config-file-scan-dir=/opt/alt.php/php5.3.9/php.d/ --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl --with-libdir=lib --with-xpm-dir=/usr
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-5.3.9 /opt/alt.php/php-5.3.9.tar.gz
-mkdir /opt/alt.php/php5.3.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php5.3.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php5.3.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php5.3.9/bin/php-cgi" > /opt/alt.php/php5.3.9/wrapper.php5.3.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php5.3.9/
-cp /etc/php.ini /opt/alt.php/php5.3.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php5.3.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.5.3.9 или нет)
+            rc=1
+        fi
+    done < "$tmp/hashes"
+    if (( rc )); then echo 'Недостающие или непроверенные пакеты повторно запросит APT.'; fi
 }
-
-function ustanovkaPHP5.4.9 {
-if ! [ -d /opt/alt.php/php5.4.9/ ]; # начало условия (собрана пыха.5.4.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php5.4.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php5/php-5.4.9.tar.gz
-        tar xfvz php-5.4.9.tar.gz
-        cd /opt/alt.php/php-5.4.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php5.4.9/ --with-config-file-path=/opt/alt.php/php5.4.9/ --with-config-file-scan-dir=/opt/alt.php/php5.4.9/php.d/ --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl --with-vpx-dir=/usr --with-libdir=lib --with-xpm-dir=/usr
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-5.4.9 /opt/alt.php/php-5.4.9.tar.gz
-mkdir /opt/alt.php/php5.4.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php5.4.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php5.4.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php5.4.9/bin/php-cgi" > /opt/alt.php/php5.4.9/wrapper.php5.4.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php5.4.9/
-cp /etc/php.ini /opt/alt.php/php5.4.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php5.4.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.5.4.9 или нет)
+# Окончательное разрешение зависимостей, загрузку пропущенных файлов и установку выполняет APT.
+apt_install() {
+    local opts=()
+    apt_index
+    if apt_downloader && apt_prefetch "$@"; then
+        opts+=(-o Dir::Cache::archives="$apt_session/archives")
+    fi
+    ui_work 'Установка пакетов через APT'
+    DEBIAN_FRONTEND=noninteractive apt-get "${apt_net[@]}" "${opts[@]}" install -y --no-remove "$@"
 }
-
-
-function ustanovkaPHP5.5.9 {
-if ! [ -d /opt/alt.php/php5.5.9/ ]; # начало условия (собрана пыха.5.5.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php5.5.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php5/php-5.5.9.tar.gz
-        tar xvfz php-5.5.9.tar.gz
-        cd /opt/alt.php/php-5.5.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php5.5.9/ --with-config-file-path=/opt/alt.php/php5.5.9/ --with-config-file-scan-dir=/opt/alt.php/php5.5.9/php.d/ --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-5.5.9 /opt/alt.php/php-5.5.9.tar.gz
-mkdir /opt/alt.php/php5.5.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php5.5.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php5.5.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php5.5.9/bin/php-cgi" > /opt/alt.php/php5.5.9/wrapper.php5.5.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php5.5.9
-cp /etc/php.ini /opt/alt.php/php5.5.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php5.5.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.5.5.9 или нет)
+# Устанавливает недостающие пакеты и затем проверяет каждый из них в локальной базе.
+packages() {
+    local pkg missing=()
+    for pkg; do installed "$pkg" || missing+=("$pkg"); done
+    (( ${#missing[@]} )) || return 0
+    if deb; then
+        apt_install "${missing[@]}"
+    else
+        yum -y install "${missing[@]}"
+    fi
+    for pkg in "${missing[@]}"; do installed "$pkg" || fail "Не установлен пакет $pkg"; done
 }
-
-function ustanovkaPHP5.6.9 {
-if ! [ -d /opt/alt.php/php5.6.9/ ]; # начало условия (собрана пыха.5.6.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php5.6.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php5/php-5.6.9.tar.gz
-        tar xvfz php-5.6.9.tar.gz
-        cd /opt/alt.php/php-5.6.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php5.6.9/ --with-config-file-path=/opt/alt.php/php5.6.9/ --with-config-file-scan-dir=/opt/alt.php/php5.6.9/php.d/ --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-5.6.9 /opt/alt.php/php-5.6.9.tar.gz
-mkdir /opt/alt.php/php5.6.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php5.6.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php5.6.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php5.6.9/bin/php-cgi" > /opt/alt.php/php5.6.9/wrapper.php5.6.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php5.6.9/
-cp /etc/php.ini /opt/alt.php/php5.6.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php5.6.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.5.6.9 или нет)
-}
-
-function ustanovkaPHP7.0.9 {
-if ! [ -d /opt/alt.php/php7.0.9/ ]; # начало условия (собрана пыха.7.0.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php7.0.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php7/php-7.0.9.tar.gz
-        tar xvfz php-7.0.9.tar.gz
-        cd /opt/alt.php/php-7.0.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php7.0.9/ --with-config-file-path=/opt/alt.php/php7.0.9/ --with-config-file-scan-dir=/opt/alt.php/php7.0.9/php.d/  --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-7.0.9 /opt/alt.php/php-7.0.9.tar.gz
-mkdir /opt/alt.php/php7.0.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php7.0.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php7.0.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php7.0.9/bin/php-cgi" > /opt/alt.php/php7.0.9/wrapper.php7.0.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php7.0.9/
-cp /etc/php.ini /opt/alt.php/php7.0.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php7.0.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.7.0.9 или нет)
-}
-
-function ustanovkaPHP7.1.9 {
-if ! [ -d /opt/alt.php/php7.1.9/ ]; # начало условия (собрана пыха.7.1.9 или нет)
-        then
-        mkdir -p /opt/alt.php/php7.1.9/
-        cd /opt/alt.php
-        wget http://museum.php.net/php7/php-7.1.9.tar.gz
-        tar xvfz php-7.1.9.tar.gz
-        cd /opt/alt.php/php-7.1.9/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php7.1.9/ --with-config-file-path=/opt/alt.php/php7.1.9/ --with-config-file-scan-dir=/opt/alt.php/php7.1.9/php.d/  --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-7.1.9 /opt/alt.php/php-7.1.9.tar.gz
-mkdir /opt/alt.php/php7.1.9/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php7.1.9/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php7.1.9"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php7.1.9/bin/php-cgi" > /opt/alt.php/php7.1.9/wrapper.php7.1.9.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php7.1.9/
-cp /etc/php.ini /opt/alt.php/php7.1.9/php.d/
-
-else
-echo "Директория /opt/alt.php/php7.1.9/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.7.1.9 или нет)
-}
-
-function ustanovkaPHP7.2.5 {
-if ! [ -d /opt/alt.php/php7.2.5/ ]; # начало условия (собрана пыха.7.2.5 или нет)
-        then
-        mkdir -p /opt/alt.php/php7.2.5/
-        cd /opt/alt.php
-        wget https://museum.php.net/php7/php-7.2.5.tar.xz
-	tar vxpJf php-7.2.5.tar.xz
-	mv /opt/alt.php/php-7.2.5/* /opt/alt.php/php7.2.5/
-        cd /opt/alt.php/php7.2.5/
-if ! [ -f /usr/lib/libXpm.so ]; then
-ln -s /usr/lib64/libXpm.so /usr/lib/libXpm.so
-fi
-./configure --prefix=/opt/alt.php/php7.2.5/ --with-config-file-path=/opt/alt.php/php7.2.5/ --with-config-file-scan-dir=/opt/alt.php/php7.2.5/php.d/  --with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif --with-mcrypt --with-mhash --with-mhash --with-zlib --with-bz2 --enable-zip --enable-ftp --enable-mbstring --with-iconv --enable-intl --with-icu-dir=/usr --with-gettext --with-pspell --enable-sockets --with-openssl -with-curl --with-gd --enable-gd-native-ttf --with-libdir=lib64 --with-jpeg-dir=/usr --with-png-dir=/usr --with-zlib-dir=/usr --with-xpm-dir=/usr --with-webp-dir=/usr --with-freetype-dir=/usr --with-libxml-dir=/usr --with-mysql=mysqlnd --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-exif --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr --enable-pcntl
-make
-make install
-cd ~/
-rm -rf /opt/alt.php/php-7.2.5 /opt/alt.php/php-7.2.5.tar.xz
-mkdir /opt/alt.php/php7.2.5/php.d/
-cp /etc/php.d/*.ini /opt/alt.php/php7.2.5/php.d/
-
-#создаём wrapper
-echo "#!/bin/sh
-PHPRC="/opt/alt.php/php7.2.5"
-export PHPRC
-PHP_FCGI_CHILDREN=4
-export PHP_FCGI_CHILDREN
-PHP_FCGI_MAX_REQUESTS=5000
-export PHP_FCGI_MAX_REQUESTS
-exec /opt/alt.php/php7.2.5/bin/php-cgi" > /opt/alt.php/php7.2.5/wrapper.php7.2.5.cgi
-#создаём wrapper
-cp /etc/php.ini /opt/alt.php/php7.2.5/
-cp /etc/php.ini /opt/alt.php/php7.2.5/php.d/
-
-else
-echo "Директория /opt/alt.php/php7.2.5/ уже создана, походу пыха уже собрана или собиралась. Работа данной функции завершается"
-#exit 1;
-fi  # конец условия (собрана пыха.7.2.5 или нет)
-}
-
-clear
-echo ""
-echo -e "${WHITE}Какую версию php нужно собрать?${NORMAL}"
-if [[ "$versiaOS" == "centos6" ]];
-	then
-	echo -e "${WHITE}\"3\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.3.9${NORMAL}"
-fi
-echo -e "${WHITE}\"4\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.4.9${NORMAL}"
-echo -e "${WHITE}\"5\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.5.9${NORMAL}"
-echo -e "${WHITE}\"6\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.6.9${NORMAL}"
-echo -e "${WHITE}\"7\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.0.9${NORMAL}"
-echo -e "${WHITE}\"71\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.1.9${NORMAL}"
-echo -e "${WHITE}\"72\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.2.5${NORMAL}"
-if [[ "$versiaOS" == "centos6" ]];
-        then
-	echo -e "${WHITE}\"0\"${NORMAL} = ${BLUE}Установить ВСЁ ${YELLOW}5.3 - 7.2${NORMAL}"
-fi
-if [[ "$versiaOS" == "centos7" ]];
-	then
-	echo -e "${WHITE}\"0\"${NORMAL} = ${BLUE}Установить ВСЁ ${YELLOW}5.4 - 7.2${NORMAL}"
-fi
-echo ""
-echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}Выйти из установки${NORMAL}"
-read otv_ver
-case $otv_ver in
-1)
-skript
-;;
-3)
-ustanovkaPHP5.3.9
-;;
-4)
-ustanovkaPHP5.4.9
-;;
-5)
-ustanovkaPHP5.5.9
-;;
-6)
-ustanovkaPHP5.6.9
-;;
-7)
-ustanovkaPHP7.0.9
-;;
-71)
-ustanovkaPHP7.1.9
-;;
-72)
-ustanovkaPHP7.2.5
-;;
-0)
-if [[ "$versiaOS" == "centos6" ]]; 
-	then
-		if ! [ -d /opt/alt.php/php5.3.9/ ];
-		        then
-	                ustanovkaPHP5.3.9
-        	fi
-fi
-if ! [ -d /opt/alt.php/php5.4.9/ ];
-        then
-        ustanovkaPHP5.4.9
-fi
-if ! [ -d /opt/alt.php/php5.5.9/ ];
-        then
-        ustanovkaPHP5.5.9
-fi
-if ! [ -d /opt/alt.php/php5.6.9/ ];
-        then
-        ustanovkaPHP5.6.9
-fi
-if ! [ -d /opt/alt.php/php7.0.9/ ];
-        then
-        ustanovkaPHP7.0.9
-fi
-if ! [ -d /opt/alt.php/php7.1.9/ ];
-        then
-        ustanovkaPHP7.1.9
-fi
-if ! [ -d /opt/alt.php/php7.2.5/ ];
-        then
-        ustanovkaPHP7.2.5
-fi
-;;
-esac
-}
-
-function izmenenie_versii_php_dlya_sajta {
-
-if [ -d /opt/alt.php/php5.3.9/ ];
-        then
-        echo "5.3.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php5.4.9/ ];
-        then
-        echo "5.4.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php5.5.9/ ];
-        then
-        echo "5.5.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php5.6.9/ ];
-        then
-        echo "5.6.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php7.0.9/ ];
-        then
-        echo "7.0.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php7.1.9/ ];
-        then
-        echo "7.1.9" >> $p/phpversii.txt
-fi
-if [ -d /opt/alt.php/php7.2.5/ ];
-        then
-        echo "7.2.5" >> $p/phpversii.txt
-fi
-provphpversij=`cat $p/phpversii.txt 2>&1  | grep 'such file' | awk '{print $3, $4, $5}' | tr "[A-Z]" "[a-z]"`
-if [[ "$provphpversij" != 'no such file' ]]; # открыл условие на наличие альтернативной версии php
-then
-phpversii=`cat $p/phpversii.txt` 
-grep -r ServerName /etc/httpd/conf.d/ | grep -v docker > $p/saiti.txt
-saiti=`cat $p/saiti.txt | awk '{print $2}'`
-clear
-echo -e "${CYAN}Для какого сайта необходимо изменить версию PHP?${NORMAL}"
-echo "$saiti"
-echo ""
-echo -e "${CYAN}Введи домен:${NORMAL}"
-echo ""
-read viborsaita
-clear
-urlkonfiga=`grep "ServerName $viborsaita" $p/saiti.txt | awk -F ':' '{print $1}'`
-imya_user=`cat $urlkonfiga | grep SuexecUserGroup |awk '{print $2}'`
-put_do_wrap=`cat $urlkonfiga | grep FCGIWrapper`
-nomer_wrap=`cat -n $urlkonfiga | grep FCGIWrapper |awk '{print $1}'`
-echo -e "${CYAN}Доступны следующие версии PHP:${NORMAL}"
-echo -e "${YELLOW}$phpversii${NORMAL}"
-nativnaya=`php -v | head -1`
-echo ""
-echo -e "${CYAN}Чтобы выбрать нативную версию PHP:${NORMAL} $nativnaya"
-echo -e "${CYAN}Выбери${NORMAL} ${WHITE}0${NORMAL}"
-rm -rf $p/phpversii.txt $p/saiti.txt 2>/dev/null
-
-echo ""
-echo -e "${CYAN}Укажи какую версию ${YELLOW}PHP ${CYAN}необходимо задать для сайта ${WHITE}$viborsaita${NORMAL}"
-echo ""
-read otv_versiaphp
-clear
-echo -e "${CYAN}Изменения будут внесены в конфиг файл: ${WHITE}$urlkonfiga${NORMAL}"
-case $otv_versiaphp in
-
-5.3.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php5.3.9/wrapper.php5.3.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.3.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.3.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.3.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php5.3.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php5.3.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.3.9.cgi
-cp -f /opt/alt.php/php5.3.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-	then
-	service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-
-5.4.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php5.4.9/wrapper.php5.4.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.4.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.4.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.4.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php5.4.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php5.4.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.4.9.cgi
-cp -f /opt/alt.php/php5.4.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-
-5.5.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php5.5.9/wrapper.php5.5.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.5.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.5.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.5.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php5.5.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php5.5.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.5.9.cgi
-cp -f /opt/alt.php/php5.5.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-
-5.6.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php5.6.9/wrapper.php5.6.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.6.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.6.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.6.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php5.6.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php5.6.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php5.6.9.cgi
-cp -f /opt/alt.php/php5.6.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-
-7.0.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php7.0.9/wrapper.php7.0.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.0.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.0.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.0.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php7.0.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php7.0.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.0.9.cgi
-cp -f /opt/alt.php/php7.0.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-
-7.1.9)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php7.1.9/wrapper.php7.1.9.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.1.9.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.1.9.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.1.9.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php7.1.9.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php7.1.9|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.1.9.cgi
-cp -f /opt/alt.php/php7.1.9/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-
-;;
-7.2.5)
-rm -rf /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php* 2>/dev/null
-cp -f /opt/alt.php/php7.2.5/wrapper.php7.2.5.cgi /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.2.5.cgi
-chmod +x /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.2.5.cgi
-chown $imya_user:$imya_user /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.2.5.cgi
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/wrapper.${viborsaita}.php7.2.5.cgi .php|" $urlkonfiga
-sed -i "s|PHPRC=/opt/alt.php/php7.2.5|PHPRC=/var/www/${imya_user}/php-cgi/${viborsaita}.php.ini|" /var/www/$imya_user/php-cgi/wrapper.$viborsaita.php7.2.5.cgi
-cp -f /opt/alt.php/php7.2.5/php.ini /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-chown $imya_user:$imya_user /var/www/${imya_user}/php-cgi/${viborsaita}.php.ini
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-0)
-sed -i "${nomer_wrap} s|${put_do_wrap}|        FCGIWrapper /var/www/${imya_user}/php-cgi/php.cgi .php|" $urlkonfiga
-httpd -t 2> $p/peremen.syntax
-apachSyntax=`cat $p/peremen.syntax`
-if [ "$apachSyntax" == 'Syntax OK' ]
-then
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-fi
-fi
-rm $p/peremen.syntax
-;;
-esac
-
-
-###############################################   функция для удаления конфиг файлов если сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-###############################################
-
-
-#urlkonfiga_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep PHP_FPM`
-#urlkonfiga_nginx_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep -v PHP_FPM | grep .back`
-#if [[ -f $urlkonfiga_php_fpm ]]; 
-#	then
-#	rm -rf $urlkonfiga_php_fpm
-#	if [[ -f $urlkonfiga_nginx_php_fpm ]] ;
-#		then
-#		urlkonfiga_nginx_without_php_fpm=`echo $urlkonfiga_nginx_php_fpm | awk -F '.back' '{print $1}'`
-#		mv $urlkonfiga_nginx_php_fpm $urlkonfiga_nginx_without_php_fpm
-#	fi
-#fi
-	
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8080;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-else 
-ustanovka_alternativnih_wersij_php
-izmenenie_versii_php_dlya_sajta
-fi # закрыл условие на наличие альтернативной версии php
-}
-
-function ustanovka_phpmyadmin {
-
-function proverka_ustanovlennogo_PO2 {
-apache=`chkconfig | grep httpd | awk '{print $1}' | head -1`
-nginx=`chkconfig | grep nginx | awk '{print $1}' | head -1`
-mysql=`chkconfig | grep mysqld | awk '{print $1}' | head -1`
-PHP=`yum list installed | grep php |  head -1| awk -F '.' '{print $1}' | tr '[A-Z]' '[a-z]'`
-if [ "$apache" == 'httpd' ]
-        then
-        ap=y #апач установлен
-                else
-                ap=n
-fi
-if [ "$nginx" == 'nginx' ]
-        then
-        ng=y
-                else
-                ng=n
-fi
-if [[ "$nginx" == 'nginx' && "$ap" == 'y' ]];
-        then
-        port_nginx=80
-        port_apache=8080
-        fr_bk_end=y #frontend и backend установлены
-                else
-                fr_bk_end=n
-                port_apache=80
-fi
-if [ "$mysql" == 'mysqld' ]
-        then
-        mys=y #mysql установлен
-                else
-                mys=n
-fi
-if [ "$PHP" == 'php' ]
-        then
-        ph=y #php установлен
-                else
-                ph=n
-fi
-}
-
-
-function phpmyadminapache {
-# если при установке PHP было указано, что PHP должен работать как модуль apache, а при добавлении домена решили установить его как Fastcgi, то условие ниже всё поправит.
-                        if [ -f /etc/httpd/conf.d/php.conf ] || [ -f /etc/httpd/conf.d/php.conf.bkp ] ; then
-                                if [ "$(rpm -qa | grep php-cli | awk -F "-" '{print $1"-"$2}')" != 'php-cli' ]; then
-                                yum -y install php-cgi
-                                fi
-                        if [ -f /etc/httpd/conf.d/php.conf ] ; then
-                        mv /etc/httpd/conf.d/php.conf /etc/httpd/conf.d/php.conf.bkp
-                        fi
-echo " # This is the Apache server configuration file for providing FastCGI support
-# through mod_fcgid
-#
-# Documentation is available at
-# http://httpd.apache.org/mod_fcgid/mod/mod_fcgid.html
-LoadModule fcgid_module modules/mod_fcgid.so
-# Use FastCGI to process .fcg .fcgi & .fpl scripts
-AddHandler fcgid-script fcg fcgi fpl
-# Sane place to put sockets and shared memory file
-FcgidIPCDir /var/run/mod_fcgid
-FcgidProcessTableFile /var/run/mod_fcgid/fcgid_shm
-DirectoryIndex index.php
-PHP_Fix_Pathinfo_Enable 1 " > /etc/httpd/conf.d/fcgid.conf
-                         sed -i 's/;cgi.fix_pathinfo=1/cgi.fix_pathinfo=1/g' /etc/php.ini
-                        fi
-
-echo "<VirtualHost *:$port_apache>
-ServerName pma.example.com
-ServerAlias pma.*
-DocumentRoot /var/www/pma/site/pma
-ErrorLog /var/www/pma/logs/pma.error.log
-CustomLog /var/www/pma/logs/pma.access.log common
-        <IfModule mod_fcgid.c>
-        SuexecUserGroup pma pma
-        <Directory /var/www/pma/site/pma>
-        Options +ExecCGI
-        AllowOverride All
-        AddHandler fcgid-script .php
-        FCGIWrapper /var/www/pma/php-cgi/php.cgi .php
-        Order allow,deny
-        Allow from all
-        </Directory>
-        </IfModule>
-</VirtualHost>" > /etc/httpd/conf.d/phpmyadmin.conf
-
-# ниже перечисленные условия, проверяют созданы лы директории/файлы и если не созданы, то создают
-if ! [ -d /var/www/pma/site/pma/ ]; then
-mkdir -p /var/www/pma/site/pma
-fi
-if ! [ -d /var/www/pma/tmp/ ]; then
-mkdir -p /var/www/pma/tmp/
-fi
-
-if ! [ -d /var/www/pma/logs/ ]; then
-mkdir /var/www/pma/logs
-fi
-
-if ! [ -d /var/www/pma/php-cgi/ ]; then
-mkdir /var/www/pma/php-cgi/
-fi
-
-if ! [ -f /var/www/pma/logs/pma.error.log ]; then
-touch /var/www/pma/logs/pma.error.log
-fi
-
-if ! [ -f /var/www/pma/logs/pma.access.log ]; then
-touch /var/www/pma/logs/pma.access.log
-fi
-
-if ! [ -f /var/www/pma/php-cgi/php.cgi ]; then
-touch /var/www/pma/php-cgi/php.cgi
-echo "#!/bin/sh
-PHPRC=/var/www/pma/php-cgi/
-export PHPRC
-export PHP_FCGI_MAX_REQUESTS=500
-exec /usr/bin/php-cgi" > /var/www/pma/php-cgi/php.cgi
-
-#В данном месте мы копируем php.ini, для того чтобы у каждого пользователя был свой (путь до php.ini указывается через параметр PHPRC, в FCGIWrapper -  php.cgi)
-cp /etc/php.ini /var/www/pma/php-cgi/
-chmod +x /var/www/pma/php-cgi/php.cgi
-fi
-chown -R pma:pma /var/www/pma
-}
-
-
-function phpmyadminnginx {
-if [[ "$fr_bk_end" == 'y' && "$ng" == 'y' ]];
-        then
-echo "
-server {
-listen $port_nginx;
-server_name pma.*;
-access_log  /var/www/pma/logs/pma.nginx.access.log combined;
-error_log   /var/www/pma/logs/pma.nginx.error.log error;
-client_max_body_size 20m;
-location ~* \.(jpg|jpeg|gif|png|ico|css|zip|tgz|gz|rar|bz2|doc|xls|exe|pdf|ppt|txt|tar|wav|bmp|rtf|swf|js|html|htm|)$ {
-root /var/www/pma/site/pma;
-}
-location / {
-proxy_pass http://127.0.0.1:$port_apache;
-proxy_set_header Host \$http_host;
-proxy_set_header X-Real-IP \$remote_addr;
-proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-proxy_pass_header Set-Cookie;
-}
-}" > /etc/nginx/conf.d/phpmyadmin.conf
-
-# ниже перечисленные условия, проверяют созданы лы директории/файлы и если не созданы, то создают
-if ! [ -d /var/www/pma/site/pma/ ]; then
-mkdir -p /var/www/pma/site/pma
-fi
-
-if ! [ -d /var/www/pma/tmp/ ]; then
-mkdir -p /var/www/pma/tmp/
-fi
-
-if ! [ -d /var/www/pma/logs/ ]; then
-mkdir /var/www/pma/logs
-fi
-
-if ! [ -f /var/www/pma/logs/pma.nginx.error.log ]; then
-touch /var/www/pma/logs/pma.nginx.error.log
-fi
-
-if ! [ -f /var/www/pma/logs/pma.nginx.access.log ]; then
-touch /var/www/pma/logs/pma.nginx.access.log
-fi
-
-chown -R pma:pma /var/www/pma
-
-fi
-
-}
-
-function phpmyadmin_dobavlenie_polzovatelja {
-pma=`awk -F ":" '{print $1}' /etc/passwd | grep "pma"`
-if [ "$pma" != 'pma' ]
-        then
-        echo ""
-        echo "Добавим пользователя pma"
-        useradd -M pma
-        echo ""
-                else
-                echo""
-                echo "Добавим пользователя pma под которым будет работать phpmyadmin"
-                echo "Такой пользователь уже существует"
-                echo "Проверьте всё ли корректно"
-                echo ""
-                exit 1;
-fi
-}
-
-function phpmyadmin_ustanovka {
-yum -y install wget zip unzip php-mysql php-common php-mbstring php-gd php-ldap php-odbc php-pear php-xml php-soap curl curl-devel php-xmlrpc php-snmp
-cd /var/www/pma/site/pma
-
-phpver=`php -v | head -1 | awk -F "." '{print $2}'`
-if [[ "$phpver" -lt '5' ]]; # если версия php меньше php5.5 будет установлен phpmyadmin4.1.12
-        then
-        wget https://files.phpmyadmin.net/phpMyAdmin/4.1.12/phpMyAdmin-4.1.12-all-languages.zip
-        unzip phpMyAdmin-4.1.12-all-languages.zip
-        mv /var/www/pma/site/pma/phpMyAdmin-4.1.12-all-languages/* /var/www/pma/site/pma/
-        rm -rf /var/www/pma/site/pma/phpMyAdmin-4.1.12-all-languages/
-
-echo "<?php
-/*
- * Generated configuration file
- * Generated by: phpMyAdmin 4.1.12 setup script
- */
-
-/* Servers configuration */
-\$i = 0;
-
-/* Server: localhost [1] */
-\$i++;
-\$cfg['Servers'][\$i]['verbose'] = 'localhost';
-\$cfg['Servers'][\$i]['host'] = 'localhost';
-\$cfg['Servers'][\$i]['port'] = '';
-\$cfg['Servers'][\$i]['socket'] = '';
-\$cfg['Servers'][\$i]['connect_type'] = 'socket';
-\$cfg['Servers'][\$i]['extension'] = 'mysqli';
-\$cfg['Servers'][\$i]['auth_type'] = 'cookie';
-\$cfg['Servers'][\$i]['user'] = 'root';
-\$cfg['Servers'][\$i]['password'] = '';
-
-/* End of servers configuration */
-
-\$cfg['blowfish_secret'] = '5968d8b1e0a5b8.83308017';
-\$cfg['UploadDir'] = '/var/www/pma/tmp';
-\$cfg['SaveDir'] = '/var/www/pma/tmp';
-\$cfg['DefaultLang'] = 'ru';
-\$cfg['ServerDefault'] = 1;
-?> " > /var/www/pma/site/pma/config.inc.php
-
-sed -i 's|session.save_path = \"\/var\/lib\/php\/session\"|session.save_path = \/var\/www\/pma\/tmp|' /var/www/pma/php-cgi/php.ini
-chmod 775 /var/www/pma/tmp/
-chown -R pma:pma /var/www/pma/
-chmod -R 000 /var/www/pma/site/pma/setup/
-
-        else # если версия php5.5 или больше будет установлен phpmyadmin4.7.2
-
-        wget https://files.phpmyadmin.net/phpMyAdmin/4.7.2/phpMyAdmin-4.7.2-all-languages.zip
-        unzip phpMyAdmin-4.7.2-all-languages.zip
-        mv /var/www/pma/site/pma/phpMyAdmin-4.7.2-all-languages/* /var/www/pma/site/pma/
-        rm -rf /var/www/pma/site/pma/phpMyAdmin-4.7.2-all-languages
-
-echo "<?php
-/*
- * Generated configuration file
- * Generated by: phpMyAdmin 4.7.2 setup script
- */
-
-/* Servers configuration */
-\$i = 0;
-
-/* Server: localhost [1] */
-\$i++;
-\$cfg['Servers'][\$i]['verbose'] = 'localhost';
-\$cfg['Servers'][\$i]['host'] = 'localhost';
-\$cfg['Servers'][\$i]['port'] = '';
-\$cfg['Servers'][\$i]['socket'] = '';
-\$cfg['Servers'][\$i]['auth_type'] = 'cookie';
-\$cfg['Servers'][\$i]['user'] = 'root';
-\$cfg['Servers'][\$i]['password'] = '';
-
-/* End of servers configuration */
-
-\$cfg['blowfish_secret'] = '5968d8b1e0a5b8.83308017';
-\$cfg['UploadDir'] = '/var/www/pma/tmp';
-\$cfg['SaveDir'] = '/var/www/pma/tmp';
-\$cfg['DefaultLang'] = 'ru';
-\$cfg['ServerDefault'] = 1;
-?> " > /var/www/pma/site/pma/config.inc.php
-
-        sed -i 's|session.save_path = \"\/var\/lib\/php\/session\"|session.save_path = \/var\/www\/pma\/tmp|' /var/www/pma/php-cgi/php.ini
-        chmod 775 /var/www/pma/tmp/
-        chown -R pma:pma /var/www/pma/
-        chmod -R 000 /var/www/pma/site/pma/setup/
-fi
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service httpd restart
-	service nginx restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart httpd
-	systemctl restart nginx
-fi
-
-}
-
-proverka_ustanovlennogo_PO2
-phpmyadmin_dobavlenie_polzovatelja
-phpmyadminapache
-phpmyadminnginx
-phpmyadmin_ustanovka
-
-}
-
-function FTP {
-clear
-function ustanovka_ftp {
-
-
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        ftp=`chkconfig | grep proftpd | awk '{print $1}'`
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        ftp=`rpm -qa | grep proftpd | head -1 | awk -F '-' '{print $1}'`
-fi
-
-
-if [[ "$ftp" != proftpd  ]]
-then
-clear
-yum -y install proftpd proftpd-utils
-sleep 3
-clear
-if [[ "$versiaOS" == "centos6" ]];
-        then
-	chkconfig proftpd on
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-	systemctl enable proftpd
-fi
-sed -i "/^127.0.0.1/ s|$| `hostname`|" /etc/hosts
-echo ""
-echo -e "${CYAN}Создаём резервную копию конфиг файла:"
-sleep 2
-echo -e "${WHITE} cp /etc/proftpd.conf /etc/proftpd.conf.bak  ${NORMAL}"
-sleep 3
-
-cp /etc/proftpd.conf /etc/proftpd.conf.bak
-
-nomAUTH=`cat -n /etc/proftpd.conf | grep AuthOrder | awk '{print $1}'`
-sed -i "${nomAUTH}c AuthOrder                     mod_auth_file.c" /etc/proftpd.conf
-
-nomDEFROOT=`cat -n /etc/proftpd.conf | grep DefaultRoot | awk '{print $1}'`
-sed -i "${nomDEFROOT}c DefaultRoot                     ~" /etc/proftpd.conf
-sed -i "${nomDEFROOT}a RequireValidShell               off" /etc/proftpd.conf
-
-nomGLOB=`cat -n /etc/proftpd.conf | grep '<Global>$' | awk '{print $1}'`
-sed -i "${nomGLOB}a AuthUserFile              /etc/proftpd/ftpd.passwd\nAuthGroupFile             /etc/proftpd/ftpd.group" /etc/proftpd.conf
-
-nomLogAuth=`cat -n /etc/proftpd.conf | grep LogFormat | grep auth | awk '{print $1}'`
-sed -i "${nomLogAuth}a LogFormat                       write   \"%h %l %u %t \"%r\" %s %b\"" /etc/proftpd.conf
-
-nomExtLog=`cat -n /etc/proftpd.conf | grep ExtendedLog | head -1| awk '{print $1}'`
-sed -i "${nomExtLog}c ExtendedLog                     /var/log/proftpd/access.log WRITE,READ write" /etc/proftpd.conf
-
-echo "ExtendedLog    /var/log/proftpd/access.log WRITE,READ write
-ExtendedLog    /var/log/proftpd/auth.log AUTH auth
-SystemLog      /var/log/proftpd/proftpd.log
-TransferLog    /var/log/proftpd/xfer.log
-DebugLevel     9" >> /etc/proftpd.conf
-
-if ! [ -d /etc/proftpd/ ]; then
-mkdir /etc/proftpd
-fi
-if ! [ -f /var/log/proftpd/proftpd.log ]; then
-touch /var/log/proftpd/proftpd.log
-fi
-if ! [ -f /var/log/proftpd/xfer.log ]; then
-touch /var/log/proftpd/xfer.log
-fi
-if ! [ -f /var/log/proftpd/access.log ]; then
-touch /var/log/proftpd/access.log
-fi
-if ! [ -f /var/log/proftpd/auth.log ]; then
-touch /var/log/proftpd/auth.log
-fi
-if ! [ -f /etc/proftpd/ftpd.passwd ]; then
-touch /etc/proftpd/ftpd.passwd
-fi
-if ! [ -f /etc/proftpd/ftpd.group ]; then
-touch /etc/proftpd/ftpd.group
-fi
-chmod o-rwx /etc/proftpd/ftpd.passwd
-
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service proftpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart proftpd
-fi
-
-fi
-
-}
-
-function dobavlenie_virt_polzovatelya {
-clear
-echo -e "${CYAN}Укажи системного пользователя от которого будет работать виртуальный${NORMAL}"
-read user_sist
-
-proverka_usera=`awk -F ":" '{print $1}' /etc/passwd | grep "^$user_sist$"`
-if [ "$proverka_usera" != "$user_sist" ]
-        then
-        echo ""
-        echo -e "${RED}Такого пользователя ${GREEN}"$user_sist" ${RED}не существует!!!${NORMAL}"
-        exit 1;
-fi
-
-idpolz=`grep $user_sist /etc/passwd | awk -F ":" '{print $3}'`
-idgrpolz=`grep $user_sist /etc/passwd | awk -F ":" '{print $4}'`
-echo ""
-echo -e "${CYAN}Укажи пользователя под которым будет производиться аутентификация${NORMAL}"
-read user_virt
-userVIRT=`echo ""$user_sist"_"$user_virt""`
-echo ""
-echo -e "${CYAN}Пользователь будет выглядеть следующим образом:${GREEN} "$userVIRT"${NORMAL}"
-proverka_virt_usera=`awk -F ":" '{print $1}' /etc/proftpd/ftpd.passwd | grep "^$userVIRT$"`
-if [ "$proverka_virt_usera" == "$userVIRT" ]
-        then
-        echo ""
-        echo -e "${RED}Такой пользователь ${GREEN}"$userVIRT" ${RED}уже существует${NORMAL}"
-        grep $userVIRT /etc/proftpd/ftpd.passwd
-        exit 1;
-fi
-
-echo ""
-echo -e "${CYAN}Укажи домашний каталог, к которому даёшь доступ${NORMAL}"
-read homedir
-
-if ! [ -d "$homedir" ];
-        then
-        echo -e "${RED}Данного каталога ${GREEN}"$homedir" ${RED}не существует${NORMAL}"
-        exit 1;
-fi
-
-echo ""
-echo -e "${CYAN}Укажи пароль для пользователя $userVIRT с домашней директорией $homedir${NORMAL}"
-ftpasswd --passwd --file=/etc/proftpd/ftpd.passwd --name=$userVIRT --uid=$idpolz --gid=$idgrpolz --home=$homedir --shell=/bin/false
-ftpasswd --group --file=/etc/proftpd/ftpd.group.tmp --name=$user_sist --gid=$idgrpolz --member=$userVIRT
-cat /etc/proftpd/ftpd.group.tmp >> /etc/proftpd/ftpd.group
-rm -rf /etc/proftpd/ftpd.group.tmp 2>/dev/null
-
-chown root:root /etc/proftpd/
-chmod 755 /etc/proftpd/
-chmod 644 /etc/proftpd/*
-clear
-chmod o-rwx /etc/proftpd/ftpd.passwd
-
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service proftpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart proftpd
-fi
-
-proverka_virt_usera2=`awk -F ":" '{print $1}' /etc/proftpd/ftpd.passwd | grep "^$userVIRT$"`
-if [ "$proverka_virt_usera2" == "$userVIRT" ]
-        then
-        echo ""
-        echo -e "${YELLOW}Всё ок, данный пользователь ${GREEN}"$userVIRT" ${YELLOW}добавился${NORMAL}"
-        echo -e "${YELLOW}Виртуальные пользователи добавлены в данные файлы:${NORMAL}"
-        ls -l /etc/proftpd/ftpd.passwd
-        ls -l /etc/proftpd/ftpd.group
-                else
-                echo -e "${RED}Что-то какая-то проблема... х.з. где и какая? пардоньте :\) ${NORMAL} "
-fi
-
-}
-function udalenie_virt_polzovatelya {
-echo -e "${CYAN}Укажи пользователя которого надо удалить${NORMAL}"
-cat /etc/proftpd/ftpd.passwd | awk -F ":" '{print $1,"----"$6}'
-read otv_udal_polz
-sed -i "/^${otv_udal_polz}:/d" /etc/proftpd/ftpd.passwd
-sed -i "/^${otv_udal_polz}:/d" /etc/proftpd/ftpd.group
-chmod o-rwx /etc/proftpd/ftpd.passwd
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        service proftpd restart
-fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl restart proftpd
-fi
-echo ""
-echo -e "${YELLOW}Проверяем:${NORMAL}"
-cat /etc/proftpd/ftpd.passwd
-}
-
-echo -e "${CYAN}Добавить или удалить пользователя FTP${NORMAL}"
-echo -e "${WHITE}1${NORMAL} - ${CYAN}Добавить${NORMAL}"
-echo -e "${WHITE}2${NORMAL} - ${CYAN}Удалить${NORMAL}"
-read otv_ftp
-case $otv_ftp in
-1)
-ustanovka_ftp
-dobavlenie_virt_polzovatelya
-sleep 4
-;;
-2)
-udalenie_virt_polzovatelya
-sleep 4
-;;
-esac
-}
-
-
-function ustanovkaIoncubeLoader {
-if [ "$(uname -m)" == 'x86_64' ]
-        then
-        razrayd=64
+# Подключает EPEL на CentOS. Для CentOS 6 использует архивный пакет репозитория.
+epel() {
+    if ! deb && ! installed epel-release; then
+        if el6; then
+            yum -y install "https://archives.fedoraproject.org/pub/archive/epel/6/$(uname -m)/epel-release-6-8.noarch.rpm"
         else
-        razrayd=32
-fi
-
-if ! [ -d /opt/alt.php ];
-        then
-        echo "Установи сначала альтернативные версии и перезапусти скрипт  $0 "
-        exit 1;
-fi
-
-if ! [ -d /opt/alt.php/ioncube/ ]; #
-        then
-        cd /opt/alt.php/
-                if [[ "$razrayd" == '64' ]];
-                        then
-                        wget http://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_x86-64.tar.gz
-                        tar xvfz ioncube_loaders_lin_x86-64.tar.gz
-                        rm -rf /opt/alt.php/ioncube_loaders_lin_x86-64.tar.gz
-                        else
-                        wget https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_x86.tar.gz
-                        tar xvfz ioncube_loaders_lin_x86.tar.gz
-                        rm -rf /opt/alt.php/ioncube_loaders_lin_x86.tar.gz
-                fi
-fi
-
-if ! [ -f /opt/alt.php/php7.2.5/ioncube_loader_lin_7.2.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_7.2.so /opt/alt.php/php7.2.5/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php7.2.5/ioncube_loader_lin_7.2.so" /opt/alt.php/php7.2.5/php.d/php.ini 2>/dev/null
-	if [[ "$versiaOS" == "centos6" ]];
-	        then
-        	service httpd restart
-	fi
-	if [[ "$versiaOS" == "centos7" ]];
-	        then
-        	systemctl restart httpd
-	fi
-fi
-
-if ! [ -f /opt/alt.php/php7.1.9/ioncube_loader_lin_7.1.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_7.1.so /opt/alt.php/php7.1.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php7.1.9/ioncube_loader_lin_7.1.so" /opt/alt.php/php7.1.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
+            packages epel-release
         fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart httpd
-        fi
-fi
-if ! [ -f /opt/alt.php/php7.0.9/ioncube_loader_lin_7.0.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_7.0.so /opt/alt.php/php7.0.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php7.0.9/ioncube_loader_lin_7.0.so" /opt/alt.php/php7.0.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart httpd
-        fi
-fi
-
-if ! [ -f /opt/alt.php/php5.6.9/ioncube_loader_lin_5.6.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_5.6.so /opt/alt.php/php5.6.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php5.6.9/ioncube_loader_lin_5.6.so" /opt/alt.php/php5.6.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart httpd
-        fi
-fi
-if ! [ -f /opt/alt.php/php5.5.9/ioncube_loader_lin_5.5.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_5.5.so /opt/alt.php/php5.5.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php5.5.9/ioncube_loader_lin_5.5.so" /opt/alt.php/php5.5.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart httpd
-        fi
-fi
-if ! [ -f /opt/alt.php/php5.4.9/ioncube_loader_lin_5.4.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_5.4.so /opt/alt.php/php5.4.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php5.4.9/ioncube_loader_lin_5.4.so" /opt/alt.php/php5.4.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart httpd
-        fi
-fi
-
-if [[ "$versiaOS" == "centos6" ]];
-then
-if ! [ -f /opt/alt.php/php5.3.9/ioncube_loader_lin_5.3.so ];
-        then
-        cp /opt/alt.php/ioncube/ioncube_loader_lin_5.3.so /opt/alt.php/php5.3.9/ 2>/dev/null
-        chown -R root:root /opt/alt.php/
-        sed -i "/\[PHP\]/a zend_extension=/opt/alt.php/php5.3.9/ioncube_loader_lin_5.3.so" /opt/alt.php/php5.3.9/php.d/php.ini 2>/dev/null
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service httpd restart
-        fi
-fi
-fi
+    fi
 }
+# Подключает Remi для PHP. На CentOS 6 формирует файл репозиториев для архивных веток.
+remi() {
+    epel
+    if ! installed remi-release && [[ ! -s /etc/yum.repos.d/remi.repo ]]; then
+        if el6; then
+            local stream repo
+            for stream in safe remi php54 php55 php56 php70 php71 php72 php73; do
+                repo=remi-$stream
+                [[ $stream != remi ]] || repo=remi
+                cat >> "$tmp/remi.repo" <<EOF
+[$repo]
+name=Remi $stream EL6
+baseurl=https://rpms.remirepo.net/enterprise/6/$stream/\$basearch/
+enabled=$([[ $stream == safe ]] && echo 1 || echo 0)
+gpgcheck=1
+gpgkey=https://rpms.remirepo.net/RPM-GPG-KEY-remi
 
-function samba {
-razryadnost_versia_OS
-IP=`ip a| grep inet| grep global | awk -F '/' '{print $1}' | awk '{print $2}'`
-clear
-function ustanovka_samba {
-proverka_ustanovlennogo_PO
-if [[ "$samba" != 'samba' ]];
- then
- yum -y install samba samba-common cups-libs samba-client
-
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        chkconfig smb on
-        chkconfig nmb on
-        service nmb start
-        service smb start
-fi
-
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl enable smb
-        systemctl enable nmb
-        systemctl start nmb
-        systemctl start smb
-fi
-mv /etc/samba/smb.conf /etc/samba/smb.conf.Backup
-
-echo "[global]
-workgroup = WORKGROUP
-server string = Samba Server %v
-netbios name = `hostname`
-security = user
-map to guest = bad user
-dns proxy = no
-unix password sync = yes
-socket options = TCP_NODELAY IPTOS_LOWDELAY SO_RCVBUF=8192 SO_SNDBUF=8192
-local master = yes
-preferred master = yes
-log file = /var/log/samba/log.%m
-max log size = 50
-
-wins enable=yes
-local master = yes
-domain master = yes
-ntlm auth = yes
-" > /etc/samba/smb.conf
-echo ""
-echo ""
-echo ""
-echo "_______________________________"
-echo -e "${YELLOW}Укажи имя рабочей группы для всего сервера${NORMAL}"
-echo ""
-read otv_samba_raboch_gruppa
-sed -i "s|.*workgroup.*|workgroup = ${otv_samba_raboch_gruppa}|" /etc/samba/smb.conf
-fi
-}
-
-function dobavlenie_direktorij_k_samba {
-ustanovka_samba
-clear
-echo "_____________________________________________"
-echo -e "${YELLOW}Директория должна быть запороленная или шара?${NORMAL}"
-echo -e "${WHITE}1${NORMAL} = ${CYAN}Запороленная${NORMAL}"
-echo -e "${WHITE}2${NORMAL} = ${CYAN}Шара${NORMAL}"
-read otv_samba_parol
-echo ""
-clear
-echo -e "${YELLOW}Список имеющихся директорий:${NORMAL}"
-cat /etc/samba/smb.conf | grep path | awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Укажи полный путь до директории${NORMAL}"
-read otv_samba_dir
-if ! [ -d $otv_samba_dir ]; then
-mkdir -p $otv_samba_dir
-fi
-if [[ "$otv_samba_dir" == "$(cat /etc/samba/smb.conf | grep path | awk -F '=' '{print $2}' | sed 's/^[ \t]*//' | grep $otv_samba_dir)" ]] ;
-        then
-        echo -e "${RED}такая директория уже существует, работа скрипта завершается, перезапустите его${NORMAL}"
-        exit 1;
-fi
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Укажи имя которое будет отображаться в сетевом окружении${NORMAL}"
-read otv_imya_setev_okruz
-echo ""
-if [[ "$otv_samba_parol" == "1" ]];
-        then
-        echo "_____________________________________________"
-        echo -e "${YELLOW}Укажи группу от которой будет доступ к директории "$otv_samba_dir"${NORMAL}"
-        read otv_samba_gruppa
-        echo ""
-        echo "_____________________________________________"
-        echo -e "${YELLOW}Укажи пользователя у которого будет доступ к директории "$otv_samba_dir"${NORMAL}"
-        read otv_samba_user
-        proverka_usera=`awk -F ":" '{print $1}' /etc/passwd | grep "^$otv_samba_user$"`
-        if [[ "$proverka_usera" != "$otv_samba_user" ]];
-                 then
-                adduser $otv_samba_user
-        fi
-
-        proverka_gruppi=`awk -F ":" '{print $1}' /etc/group | grep "^$otv_samba_gruppa$"`
-        if [[ "$proverka_gruppi" != "$otv_samba_gruppa" ]];
-                then
-                groupadd $otv_samba_gruppa
-        fi
-
-        usermod -G $otv_samba_gruppa $otv_samba_user
-        echo "_____________________________________________"
-        echo -e "${YELLOW}Создадим пароль для входа в директорию "$otv_samba_dir"${NORMAL}"
-        echo -e "${CYAN}для пользователя ${WHITE}"$otv_samba_user"${NORMAL}"
-        echo ""
-        smbpasswd -a $otv_samba_user
-        smbpasswd -e $otv_samba_user
-fi
-
-if [[ "$otv_samba_parol" == "1" ]];
-then
-echo "
-[$otv_imya_setev_okruz]
-comment = Only password access
-path = $otv_samba_dir
-valid users = @$otv_samba_gruppa
-browsable = yes
-writable = yes
-guest ok = no
-create mode = 0755
-directory mask = 0755 " >> /etc/samba/smb.conf
-fi
-
-if [[ "$otv_samba_parol" == "2" ]];
-then
-echo "
-[$otv_imya_setev_okruz]
-comment = Everybody has access
-path = $otv_samba_dir
-browsable = yes
-writable = yes
-guest ok = yes
-create mode = 0755
-directory mask = 0755 " >> /etc/samba/smb.conf
-fi
-
-
-if [[ "$otv_samba_parol" == "1" ]];
-        then
-        chown -R $otv_samba_user:$otv_samba_gruppa $otv_samba_dir
-        chmod -R 775 $otv_samba_dir
-        echo "_____________________________________________"
-        echo -e "${MAGENTA}Зайти в запароленную директорию вы можете через проводник следующим образом:${NORMAL}"
-        echo -e "${WHITE}\\\\"$IP"\\"$otv_imya_setev_okruz"${NORMAL}"
-	sleep 2
-        echo ""
-        echo -e "${MAGENTA}В качестве логина укажите:${NORMAL}"
-        workgrp=`grep workgroup /etc/samba/smb.conf | awk -F "=" '{print $2}' | sed 's/^[ \t]*//'`
-        echo -e "${WHITE}$workgrp\\$otv_samba_user${NORMAL}"
-	sleep 2
-        echo ""
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service nmb restart
-	        service smb restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart nmb
-		systemctl restart smb
-        fi
-fi
-if [[ "$otv_samba_parol" == "2" ]];
-        then
-        chown -R nobody:nobody $otv_samba_dir
-        chmod -R 777 $otv_samba_dir
-        echo "_____________________________________________"
-        echo -e "${MAGENTA}Зайти на шару вы можете через проводник ${WHITE} \\\\"$IP"\\"$otv_imya_setev_okruz"${NORMAL}"
-	sleep 2
-        echo ""
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service nmb restart
-                service smb restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart nmb
-                systemctl restart smb
-        fi
-fi
-}
-
-function dobavlenie_polzovatelej_k_zaporolennoj_direktorii {
-imya_setev_okruz=`cat /etc/samba/smb.conf | grep workgroup | awk -F '=' '{print $2}' | sed 's/^[ \t]*//'`
-echo ""
-clear
-echo "_____________________________________________"
-echo -e "${YELLOW}Для какой директории вы хотите добавить нового пользователя с паролем:${NORMAL}"
-cat /etc/samba/smb.conf | grep -a2 'Only password access' |grep -E '\[|path|valid users' > $p/vse_zaparollennie_dorecktorii
-cat $p/vse_zaparollennie_dorecktorii | grep path |awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-echo ""
-read dir_parol
-echo ""
-gpr=`cat $p/vse_zaparollennie_dorecktorii | grep -A1 "$dir_parol" | grep 'valid users' | awk -F '@' '{print $2}'`
-echo -e "${MAGENTA}Общая группа для директории ${WHITE}"$gpr" ${MAGENTA}к ней уже добавлены следующие пользователи:${NORMAL}"
-cat /etc/group | grep $gpr | awk -F ':' '{print $4}'
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Укажи дополнительного пользователя для директории ${WHITE}$dir_parol${NORMAL}"
-echo ""
-read dop_user
-proverka_usera=`awk -F ":" '{print $1}' /etc/passwd | grep "^$dop_user$"`
-if [[ "$proverka_usera" != "$dop_user" ]];
-        then
-        adduser $dop_user
-fi
-usermod -G $gpr $dop_user
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Установим для пользователя $dop_user пароль:${NORMAL}"
-echo ""
-smbpasswd -a $dop_user
-smbpasswd -e $dop_user
-echo ""
-clear
-echo "_____________________________________________"
-echo -e "${YELLOW}Зайти в запароленную директорию вы можете через проводник следующим образом:${NORMAL}"
-echo -e "${WHITE}\\\\"$IP"\\"$imya_setev_okruz"${NORMAL}"
-sleep 2
-echo ""
-echo -e "${YELLOW}В качестве логина укажите:${NORMAL}"
-echo -e "${WHITE}$imya_setev_okruz\\$dop_user${NORMAL}"
-rm -rf $p/vse_zaparollennie_dorecktorii
-echo ""
-sleep2
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service nmb restart
-                service smb restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart nmb
-                systemctl restart smb
-        fi
-}
-
-function udalenie_direktorii {
-clear
-echo -e "${YELLOW}Какую директорию необходимо удалить из доступа:${NORMAL}"
-cat /etc/samba/smb.conf | grep path | awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-echo ""
-read dir_udal
-echo ""
-nomer_dir_udal_nachalo=`cat -n /etc/samba/smb.conf | grep -B2 "$dir_udal$" | grep '\[' | awk '{print $1}'`
-nomer_dir_udal_konec=`cat -n /etc/samba/smb.conf | grep -A8 "$dir_udal$" | grep 'directory mask' | awk -F '=' '{print $1}' | awk '{print $1}'`
-sed -i "${nomer_dir_udal_nachalo},${nomer_dir_udal_konec}d" /etc/samba/smb.conf
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service nmb restart
-                service smb restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart nmb
-                systemctl restart smb
-        fi
-}
-
-function udalenie_polzovatelya_iz_zaporollenoj_directorii {
-clear
-echo -e "${YELLOW}Для какой директории вы хотите удалить пользователя с паролем:${NORMAL}"
-cat /etc/samba/smb.conf | grep -a2 'Only password access' |grep -E '\[|path|valid users' > $p/vse_zaparollennie_dorecktorii
-cat $p/vse_zaparollennie_dorecktorii | grep path |awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-echo ""
-read dir_parol
-echo ""
-gpr=`cat $p/vse_zaparollennie_dorecktorii | grep -A1 "$dir_parol" | grep 'valid users' | awk -F '@' '{print $2}'`
-echo -e "${YELLOW}Общая группа для директории ${WHITE}"$gpr" ${YELLOW}к ней уже добавлены следующие пользователи:${NORMAL}"
-cat /etc/group | grep $gpr | awk -F ':' '{print $4}'
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Укажи пользователя которого необходимо удалить для директории ${WHITE}$dir_parol${NORMAL}"
-echo ""
-read dop_user
-gpasswd -d $dop_user $gpr
-smbpasswd -d $dop_user
-smbpasswd -x $dop_user
-        if [[ "$versiaOS" == "centos6" ]];
-                then
-                service nmb restart
-                service smb restart
-        fi
-        if [[ "$versiaOS" == "centos7" ]];
-                then
-                systemctl restart nmb
-                systemctl restart smb
-        fi
-rm -rf $p/vse_zaparollennie_dorecktorii
-}
-function pokaz_kakie_directorii_zaporoleni_kakie_net {
-clear
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Запороленные директории:${NORMAL}"
-echo ""
-cat /etc/samba/smb.conf | grep -a2 'Only password access' |grep -E '\[|path|valid users' | grep path |awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-
-echo ""
-echo "_____________________________________________"
-echo -e "${YELLOW}Расшаренные директории:${NORMAL}"
-echo ""
-cat /etc/samba/smb.conf | grep -a1 'Everybody has access' |grep -E '\[|path' | grep path |awk -F '=' '{print $2}' | sed 's/^[ \t]*//'
-sleep 4
-}
-
-echo -e "${YELLOW}Что необходимо сделать:${NORMAL}"
-echo -e "${WHITE}1${NORMAL} = ${CYAN}Добавить директорию${NORMAL}"
-echo -e "${WHITE}2${NORMAL} = ${CYAN}Удалить директорию${NORMAL}"
-echo -e "${WHITE}3${NORMAL} = ${CYAN}Добавить нового пользователя к запароленной директории${NORMAL}"
-echo -e "${WHITE}4${NORMAL} = ${CYAN}Удалить пользователя у запароленной директории${NORMAL}"
-echo -e "${WHITE}5${NORMAL} = ${CYAN}Показать запароленные директории и шары${NORMAL}"
-echo -e "${WHITE}0${NORMAL} = ${GREEN}Выход${NORMAL}"
-read otv_dejstv
-case $otv_dejstv in
-        1)
-        ustanovka_samba
-        dobavlenie_direktorij_k_samba
-	samba
-        ;;
-        2)
-        udalenie_direktorii
-	samba
-        ;;
-        3)
-        dobavlenie_polzovatelej_k_zaporolennoj_direktorii
-	samba
-        ;;
-        4)
-        udalenie_polzovatelya_iz_zaporollenoj_directorii
-	samba
-        ;;
-        5)
-        pokaz_kakie_directorii_zaporoleni_kakie_net
-	samba
-        ;;
-        0|*)
-	skript
-        ;;
-esac
-}
-
-
-function openvpn {
-
-function ustanovka_openvpn {
-razryadnost_versia_OS
-if [[ "$versiaOS" == 'centos6' ]];
-        then
-        podkluchenie_repozitoria_epel_centos6
-fi
-if [[ "$versiaOS" == 'centos7' ]];
-        then
-        podkluchenie_repozitoria_epel_centos7
-fi
-
-yum -y install openvpn easy-rsa openssl
-
-if [[ "$versiaOS" == 'centos6' ]];
-        then
-        chkconfig openvpn on
-fi
-if [[ "$versiaOS" == 'centos7' ]];
-        then
-        systemctl enable openvpn
-fi
-
-cp /usr/share/doc/openvpn-*/sample/sample-config-files/server.conf /etc/openvpn/
-
-clear
-echo -e "${CYAN}Введите IP адрес данного сервера${NORMAL}"
-ip a | grep inet | grep -v inet6 | grep -v 127.0.0.1
-
-read IP
-sed -i "/;client-to-client/a client-to-client" /etc/openvpn/server.conf
-sed -i "/;local a.b.c.d/a local ${IP}" /etc/openvpn/server.conf
-echo ""
-sed -i "s/\;push \"redirect-gateway def1 bypass-dhcp\"/push \"redirect-gateway def1 bypass-dhcp\"/" /etc/openvpn/server.conf
-
-sed -i "/\;push \"dhcp-option DNS 208.67.220.220\"/a push \"dhcp-option DNS 8.8.8.8\"" /etc/openvpn/server.conf
-sed -i "/push \"dhcp-option DNS 8.8.8.8\"/a push \"dhcp-option DNS 8.8.4.4\"" /etc/openvpn/server.conf
-
-sed -i "s/\;user nobody/user nobody/" /etc/openvpn/server.conf
-sed -i "s/\;group nobody/group nobody/" /etc/openvpn/server.conf
-sed -i "s/status openvpn-status.log/status \/var\/log\/openvpn-status.log/" /etc/openvpn/server.conf
-sed -i "s/\;log-append  openvpn.log/log-append \/var\/log\/openvpn.log/" /etc/openvpn/server.conf
-sed -i "s/\;duplicate-cn/duplicate-cn/" /etc/openvpn/server.conf
-echo "" >> /etc/openvpn/server.conf
-echo "push \"route 192.168.0.0 255.255.255.0\"" >> /etc/openvpn/server.conf
-echo "crl-verify crl.pem" >> /etc/openvpn/server.conf
-
-if ! [ -f /var/log/openvpn-status.log ]; then
-touch /var/log/openvpn-status.log
-fi
-if ! [ -f /var/log/openvpn.log ]; then
-touch /var/log/openvpn.log
-fi
-if ! [ -d /etc/openvpn/easy-rsa/keys ]; then
-mkdir -p /etc/openvpn/easy-rsa/keys
-fi
-
-cp -rf /usr/share/easy-rsa/3.*.*/* /etc/openvpn/easy-rsa/
-clear
-echo -e "${MAGENTA}Генерируем ключ, укажи следующие параметры:${NORMAL}"
-echo -e "KEY_COUNTRY по умолчанию ${WHITE}RU${NORMAL}"
-read COUNTRY
-echo -e "KEY_PROVINCE По умолчанию ${WHITE}NW${NORMAL}"
-read PROVINCE
-echo -e "KEY_CITY по умолчанию ${WHITE}Moscow${NORMAL}"
-read CITY
-echo -e "KEY_ORG по умолчанию ${WHITE}OrgName${NORMAL}"
-read ORG
-echo -e "KEY_EMAIL по умолчанию ${WHITE}me@myhost.mydomain${NORMAL}"
-read EMAIL
-echo -e "KEY_OU по умолчанию ${WHITE}MyOrganizationalUnit${NORMAL}"
-read OU
-echo -e "KEY_NAME по умолчанию ${WHITE}EasyRSA${NORMAL}"
-read NAME
-echo "export KEY_COUNTRY="$COUNTRY"" > /etc/openvpn/easy-rsa/vars
-echo "export KEY_PROVINCE="$PROVINCE"" >> /etc/openvpn/easy-rsa/vars
-echo "export KEY_CITY="$CITY"" >> /etc/openvpn/easy-rsa/vars
-echo "export KEY_ORG="$ORG"" >> /etc/openvpn/easy-rsa/vars
-echo "export KEY_EMAIL="$EMAIL"" >> /etc/openvpn/easy-rsa/vars
-echo "export KEY_OU="$OU"" >> /etc/openvpn/easy-rsa/vars
-echo "# X509 Subject Field" >> /etc/openvpn/easy-rsa/vars
-echo "export KEY_NAME="$NAME"" >> /etc/openvpn/easy-rsa/vars
-cp /etc/openvpn/easy-rsa/openssl-*cnf /etc/openvpn/easy-rsa/openssl.cnf
-
-cd /etc/openvpn/easy-rsa
-source ./vars
-./clean-all
-./easyrsa init-pki
-clear
-echo -e "${CYAN}Необходимо ввести пароль ${WHITE}для приватного ключа${NORMAL}, пароль должен быть не менее 10 символов"
-echo -e "${CYAN}После чего необходимо ввести имя сервера:${NORMAL} `hostname`"
-./easyrsa build-ca
-clear
-echo -e "${WHITE}Создаем запрос сертификата для сервера без пароля с помощью опции nopass, иначе придется вводить пароль с консоли при каждом запуске сервера${NORMAL}"
-./easyrsa gen-req server nopass
-clear
-echo -e "${CYAN}Подписываем запрос на получение сертификата у нашего CA${NORMAL}"
-./easyrsa sign-req server server
-clear
-echo "Создаем ключ Диффи-Хелмана"
-echo "В применении к OpenVPN файл Диффи-Хелмана нужен для обеспечения защиты трафика от расшифровки, если ключи были похищены"
-./easyrsa gen-dh
-clear
-echo -e "${WHITE}Чтобы можно было отозвать клиентский сертификат (например, при утере мобильного устройства или при увольнении сотрудника), надо создать список отозванных сертификатов CRL${NORMAL}"
-./easyrsa gen-crl
-clear
-mkdir -p /etc/openvpn/keys
-cp -rf /etc/openvpn/easy-rsa/pki/* /etc/openvpn/
-cp /etc/openvpn/easy-rsa/pki/issued/server.crt /etc/openvpn/
-cp /etc/openvpn/easy-rsa/pki/private/server.key /etc/openvpn/
-cd /etc/openvpn
-echo "Создадим файл HMAC, для дополнительной верификации клиента и сервера"
-/usr/sbin/openvpn --genkey --secret /etc/openvpn/ta.key
-echo "Файл ta.key должен быть скопирован и передан клиенту"
-chmod 644 /etc/openvpn/ca.crt
-chmod 644 /etc/openvpn/crl.pem
-mv /etc/openvpn/dh.pem /etc/openvpn/dh2048.pem
-chmod 644 /etc/openvpn/dh2048.pem
-chmod 644 /etc/openvpn/server.crt
-chmod 600 /etc/openvpn/server.key
-chmod 600 /etc/openvpn/ta.key
-sed -i '/net.ipv4.ip_forward/d' /etc/sysctl.conf
-sed -i '/Controls IP packet forwarding/a net.ipv4.ip_forward = 1' /etc/sysctl.conf
-sysctl -p
-sed -i 's|explicit-exit-notify 1crl-verify crl.pem|#explicit-exit-notify 1crl-verify crl.pem|' /etc/openvpn/server.conf
-if [[ "$versiaOS" == 'centos6' ]];
-        then
-        service openvpn restart
-fi
-if [[ "$versiaOS" == 'centos7' ]];
-        then
-        systemctl restart openvpn
-fi
-setevoj_interface=`cat /proc/net/dev | awk '{print $1}' | grep -vE 'face|Inter|lo|tun' | awk -F ":" '{print $1}'`
-echo "Необходимо добавить правила IPTABLES"
-echo "iptables -I INPUT 1 -p udp --dport 1194 -j ACCEPT"
-echo "iptables -I FORWARD -i $setevoj_interface -o tun0 -j ACCEPT"
-echo "iptables -I FORWARD -i tun0 -o $setevoj_interface -j ACCEPT"
-echo "iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE"
-echo "пауза будет 5 секунд, скопируйте правила iptables чтоб потом их применить"
-sleep 5
-}
-
-function dobavlenie_polzovatelej {
-razryadnost_versia_OS
-clear
-echo "Уже существующие пользователи:"
-grep -r 'Subject: CN=' /etc/openvpn/ | grep keys | grep crt | awk -F 'CN=' '{print $2}' | sort
-echo ""
-echo -e "${CYAN}Введи имя пользователя:${NORMAL}"
-read user
-echo -e "${CYAN}Защитить ключ клиента $user паролем?${NORMAL}"
-echo "y/n ?"
-read otv
-if [[ "$otv" == "n" ]]; then
-cd /etc/openvpn/easy-rsa/
-/etc/openvpn/easy-rsa/easyrsa gen-req $user nopass
-fi
-if [[ "$otv" == "y" ]]; then
-cd /etc/openvpn/easy-rsa/
-echo -e "${WHITE}Необходимо задать сложный пароль${NORMAL}"
-/etc/openvpn/easy-rsa/easyrsa gen-req $user
-fi
-clear
-echo -e "${CYAN}Необходимо будет ввести ${RED}'yes' ${CYAN}после чего пароль ${WHITE}который задавался при создании приватного ключа${NORMAL}"
-cd /etc/openvpn/easy-rsa/
-/etc/openvpn/easy-rsa/easyrsa sign-req client $user
-sleep 3;
-echo "Публичный сертификат клиента"
-ls /etc/openvpn/easy-rsa/pki/issued/$user.crt
-echo ""
-echo "Приватный ключ клиента"
-ls /etc/openvpn/easy-rsa/pki/private/$user.key
-echo ""
-echo -e "${GREEN}Ключи которые необходимо передать клиенту${NORMAL}"
-mkdir -p /etc/openvpn/keys/$user
-cp /etc/openvpn/easy-rsa/pki/issued/$user.crt /etc/openvpn/keys/$user/
-cp /etc/openvpn/easy-rsa/pki/private/$user.key /etc/openvpn/keys/$user/
-cp /etc/openvpn/ta.key /etc/openvpn/keys/$user/
-cp /etc/openvpn/ca.crt /etc/openvpn/keys/$user/
-
-your_server_ip=`ip a | grep inet | grep -v inet6 | grep -v 127.0.0.1 | head -1 | awk '{print $2}' | awk -F "/" '{print $1}'`
-echo "client" > /etc/openvpn/keys/$user/$user.ovpn
-echo "dev tun" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "proto udp" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "remote $your_server_ip 1194" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "resolv-retry infinite" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "nobind" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "persist-key" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "persist-tun" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "ca ca.crt" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "cert $user.crt" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "key $user.key" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "tls-auth ta.key 1" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "topology subnet" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "tls-client" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "pull" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "keysize 256" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "cipher AES-256-CBC" >> /etc/openvpn/keys/$user/$user.ovpn
-echo "tun-mtu 1500" >> /etc/openvpn/keys/$user/$user.ovpn
-
-chmod 600 /etc/openvpn/keys/$user/*
-ls -lh /etc/openvpn/keys/$user/*
-echo ""
-
-echo -e "${GREEN}Файлы необходимо расположить в директории:${NORMAL}"
-echo "C:\Program Files\OpenVPN\config"
-
-if [[ "$versiaOS" == 'centos6' ]];
-        then
-        service openvpn restart
-fi
-if [[ "$versiaOS" == 'centos7' ]];
-        then
-        systemctl restart openvpn
-fi
-echo -e " ${NORMAL}"
-}
-
-function otziv_sertificata {
-razryadnost_versia_OS
-clear
-echo "Уже существующие пользователи:"
-grep -r 'Subject: CN=' /etc/openvpn/ | grep keys | grep crt | awk -F 'CN=' '{print $2}' | sort
-echo ""
-echo -e "${CYAN}Укажи пользователя для которого необходимо отозвать доступ${NORMAL}"
-read user
-cd /etc/openvpn/easy-rsa/
-/etc/openvpn/easy-rsa/easyrsa revoke $user
-rm -rf /etc/openvpn/crl.pem
-rm -rf /etc/openvpn/keys/$user
-find /etc/openvpn/ -name $user.* -exec rm {} \;
-cp /etc/openvpn/easy-rsa/pki/crl.pem /etc/openvpn/
-
-if [[ "$versiaOS" == 'centos6' ]];
-        then
-        service openvpn restart
-fi
-if [[ "$versiaOS" == 'centos7' ]];
-        then
-        systemctl restart openvpn
-fi
-}
-clear
-echo -e "${WHITE}1${NORMAL} = ${CYAN}Добавить пользователя openvpn${NORMAL}"
-echo -e "${WHITE}2${NORMAL} = ${CYAN}Удалить пользователя openvpn${NORMAL}"
-echo -e "${WHITE}0${NORMAL} = ${GREEN}Выход${NORMAL}"
-read otv_openvpn
-case $otv_openvpn in
-        1)
-        proverka_ustanovlennogo_PO
-        if [[ "$openvpn" != 'openvpn' ]];
-                then
-                ustanovka_openvpn
-        fi
-        dobavlenie_polzovatelej
-        sleep 6
-        openvpn
-        ;;
-        2)
-        otziv_sertificata
-        sleep 4
-        openvpn
-        ;;
-        0) 
-	echo ""
-        ;;
-        *)
-        echo "Некорректный ответ"
-        sleep 4
-        openvpn
-        ;;
-esac
-}
-
-
-
-function udalenie_konfigov_php_fpm {
-echo "" > $p/php-fpm
-find /opt/remi/php*/root/etc/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/opt/remi/php*/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/nginx/conf.d/ -name ""$viborsaita".PHP_FPM.conf" 2>/dev/null  >> $p/php-fpm
-for i in `cat $p/php-fpm`; do rm -rf $i 2>/dev/null; done
-
-if [[ -f "/etc/nginx/conf.d/$viborsaita".conf-before_PHP_FPM ]]; then
-        mv /etc/nginx/conf.d/"$viborsaita".conf-before_PHP_FPM /etc/nginx/conf.d/"$viborsaita".conf
-fi
-}
-
-
-
-
-function Docker_php_versii {
-
-function ustanovka_DOCKER {
-razryadnost_versia_OS
-proverka_ustanovlennogo_PO
-if [[ "$docker" != "docker" ]];
-        then
-                if [[ "$versiaOS" == "centos6" ]];
-                then
-                yum -y install docker-io
-                fi
-                if [[ "$versiaOS" == "centos7" ]];
-                then
-                yum -y install yum-utils device-mapper-persistent-data lvm2
-                yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-                yum -y install docker-ce
-                fi
-if [[ "$versiaOS" == "centos7" ]];
-        then
-        systemctl enable docker
-        systemctl start docker
-fi
-if [[ "$versiaOS" == "centos6" ]];
-        then
-        chkconfig docker on
-        service docker start
-fi
-fi
-}
-
-function docker_apache_php53 {
-ustanovka_DOCKER
-dock_php53=`docker ps | grep apache_php53 | awk '{print $2}'`
-if [[ "$dock_php53" != 'apache_php53' ]]; then
-mkdir -p $p/apache_php53
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install httpd mod_ssl \
-&& yum -y install php php-common php-gd php-mysql php-xml php-mbstring php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8053|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8053|' /etc/httpd/conf/httpd.conf
-EXPOSE 8053
-ENV HOSTNAME apache_php53
-ENV NAME apache_php53
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]" > $p/apache_php53/dockerfile
-cd $p/apache_php53/
-docker build -t apache_php53 .
-docker run -dti --restart=always --name apache_php53 --hostname=apache_php53 -p 8053:8053 -v /etc/httpd/conf.d/docker53:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php53
-docker exec apache_php53 service  httpd restart
-cd ~/
-rm -rf $p/apache_php53
-fi
-}
-
-function docker_apache_php54 {
-ustanovka_DOCKER
-dock_php54=`docker ps | grep apache_php54 | awk '{print $2}'`
-if [[ "$dock_php54" != 'apache_php54' ]]; then
-mkdir -p $p/apache_php54
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php54 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8054|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8054|' /etc/httpd/conf/httpd.conf
-EXPOSE 8054
-ENV HOSTNAME apache_php54
-ENV NAME apache_php54
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php54/dockerfile
-cd $p/apache_php54/
-docker build -t apache_php54 .
-docker run -dti --restart=always --name apache_php54 --hostname=apache_php54 -p 8054:8054 -v /etc/httpd/conf.d/docker54:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php54
-docker exec apache_php54 service  httpd restart
-cd ~/
-rm -rf $p/apache_php54
-fi
-}
-
-function docker_apache_php55 {
-ustanovka_DOCKER
-dock_php55=`docker ps | grep apache_php55 | awk '{print $2}'`
-if [[ "$dock_php55" != 'apache_php55' ]]; then
-mkdir -p $p/apache_php55
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php55 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8055|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8055|' /etc/httpd/conf/httpd.conf
-EXPOSE 8055
-ENV HOSTNAME apache_php55
-ENV NAME apache_php55
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php55/dockerfile
-cd $p/apache_php55/
-docker build -t apache_php55 .
-docker run -dti --restart=always --name apache_php55 --hostname=apache_php55 -p 8055:8055 -v /etc/httpd/conf.d/docker55:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php55
-docker exec apache_php55 service  httpd restart
-cd ~/
-rm -rf $p/apache_php55
-fi
-}
-
-function docker_apache_php56 {
-ustanovka_DOCKER
-dock_php56=`docker ps | grep apache_php56 | awk '{print $2}'`
-if [[ "$dock_php56" != 'apache_php56' ]]; then
-mkdir -p $p/apache_php56
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php56 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8056|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8056|' /etc/httpd/conf/httpd.conf
-EXPOSE 8056
-ENV HOSTNAME apache_php56
-ENV NAME apache_php56
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php56/dockerfile
-cd $p/apache_php56/
-docker build -t apache_php56 .
-docker run -dti --restart=always --name apache_php56 --hostname=apache_php56 -p 8056:8056 -v /etc/httpd/conf.d/docker56:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php56
-docker exec apache_php56 service  httpd restart
-cd ~/
-rm -rf $p/apache_php56
-fi
-}
-
-
-function docker_apache_php70 {
-ustanovka_DOCKER
-dock_php70=`docker ps | grep apache_php70 | awk '{print $2}'`
-if [[ "$dock_php70" != 'apache_php70' ]]; then
-mkdir -p $p/apache_php70
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php70 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8070|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8070|' /etc/httpd/conf/httpd.conf
-EXPOSE 8070
-ENV HOSTNAME apache_php70
-ENV NAME apache_php70
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php70/dockerfile
-cd $p/apache_php70/
-docker build -t apache_php70 .
-docker run -dti --restart=always --name apache_php70 --hostname=apache_php70 -p 8070:8070 -v /etc/httpd/conf.d/docker70:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php70
-docker exec apache_php70 service  httpd restart
-cd ~/
-rm -rf $p/apache_php70
-fi
-}
-
-function docker_apache_php71 {
-ustanovka_DOCKER
-dock_php71=`docker ps | grep apache_php71 | awk '{print $2}'`
-if [[ "$dock_php71" != 'apache_php71' ]]; then
-mkdir -p $p/apache_php71
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php71 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8071|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8071|' /etc/httpd/conf/httpd.conf
-EXPOSE 8071
-ENV HOSTNAME apache_php71
-ENV NAME apache_php71
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php71/dockerfile
-cd $p/apache_php71/
-docker build -t apache_php71 .
-docker run -dti --restart=always --name apache_php71 --hostname=apache_php71 -p 8071:8071 -v /etc/httpd/conf.d/docker71:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php71
-docker exec apache_php71 service  httpd restart
-cd ~/
-rm -rf $p/apache_php71
-fi
-}
-
-function docker_apache_php72 {
-ustanovka_DOCKER
-dock_php72=`docker ps | grep apache_php72 | awk '{print $2}'`
-if [[ "$dock_php72" != 'apache_php72' ]]; then
-mkdir -p $p/apache_php72
-
-echo "FROM centos:6
-MAINTAINER mid
-RUN yum -y install wget epel-release \
-&& wget http://rpms.famillecollet.com/enterprise/remi-release-6.rpm \
-&& rpm -Uvh remi-release-6.rpm \
-&& yum -y install yum-utils \
-&& yum-config-manager --enable remi-php72 \
-&& yum -y install php php-mcrypt php-cli php-gd php-curl php-mysql php-ldap php-zip php-fileinfo \
-&& sed -i 's|Listen 80|Listen 8072|' /etc/httpd/conf/httpd.conf \
-&& sed -i 's|#ServerName www.example.com:80|ServerName www.example.com:8072|' /etc/httpd/conf/httpd.conf
-EXPOSE 8072
-ENV HOSTNAME apache_php72
-ENV NAME apache_php72
-VOLUME [\"/etc/httpd/conf.d/\", \"/var/www/\"]
-ENTRYPOINT [\"/usr/sbin/httpd\", \"-D\", \"FOREGROUND\"]"  > $p/apache_php72/dockerfile
-cd $p/apache_php72/
-docker build -t apache_php72 .
-docker run -dti --restart=always --name apache_php72 --hostname=apache_php72 -p 8072:8072 -v /etc/httpd/conf.d/docker72:/etc/httpd/conf.d/ -v /var/www/:/var/www/ apache_php72
-docker exec apache_php72 service  httpd restart
-cd ~/
-rm -rf $p/apache_php72
-fi
-}
-
-function dobavlenie_konfig_fail_v_apache_php53 {
-docker_apache_php53
-clear
-echo -e "${CYAN}Укажи для какого сайта php-5.3 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker53 ]
-then
-mkdir -p /etc/httpd/conf.d/docker53
-fi
-echo "<VirtualHost *:8053>" > /etc/httpd/conf.d/docker53/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker53/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php5_module modules/libphp5.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php5_module modules/libphp5-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker53/$konf_file
-
-docker exec apache_php53 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8053;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php54 {
-docker_apache_php54
-clear
-echo -e "${CYAN}Укажи для какого сайта php-5.4 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker54 ]
-then
-mkdir -p /etc/httpd/conf.d/docker54
-fi
-echo "<VirtualHost *:8054>" > /etc/httpd/conf.d/docker54/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker54/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php5_module modules/libphp5.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php5_module modules/libphp5-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker54/$konf_file
-
-docker exec apache_php54 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8054;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php55 {
-docker_apache_php55
-clear
-echo -e "${CYAN}Укажи для какого сайта php-5.5 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker55 ]
-then
-mkdir -p /etc/httpd/conf.d/docker55
-fi
-echo "<VirtualHost *:8055>" > /etc/httpd/conf.d/docker55/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker55/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php5_module modules/libphp5.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php5_module modules/libphp5-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker55/$konf_file
-
-docker exec apache_php55 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8055;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php56 {
-docker_apache_php56
-clear
-echo -e "${CYAN}Укажи для какого сайта php-5.6 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker56 ]
-then
-mkdir -p /etc/httpd/conf.d/docker56
-fi
-echo "<VirtualHost *:8056>" > /etc/httpd/conf.d/docker56/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker56/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php5_module modules/libphp5.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php5_module modules/libphp5-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker56/$konf_file
-
-docker exec apache_php56 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8056;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php70 {
-docker_apache_php70
-clear
-echo -e "${CYAN}Укажи для какого сайта php-7.0 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker70 ]
-then
-mkdir -p /etc/httpd/conf.d/docker70
-fi
-echo "<VirtualHost *:8070>" > /etc/httpd/conf.d/docker70/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker70/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php7_module modules/libphp7.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php7_module modules/libphp7-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker70/$konf_file
-
-docker exec apache_php70 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-udalenie_konfigov_php_fpm
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8070;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php71 {
-docker_apache_php71
-clear
-echo -e "${CYAN}Укажи для какого сайта php-7.1 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker71 ]
-then
-mkdir -p /etc/httpd/conf.d/docker71
-fi
-echo "<VirtualHost *:8071>" > /etc/httpd/conf.d/docker71/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker71/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php7_module modules/libphp7.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php7_module modules/libphp7-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker71/$konf_file
-
-docker exec apache_php71 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-
-
-udalenie_konfigov_php_fpm
-
-
-
-
-#urlkonfiga_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep PHP_FPM`
-#urlkonfiga_nginx_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep -v PHP_FPM | grep .back`
-#if [[ -f $urlkonfiga_php_fpm ]];
-#        then
-#        rm -rf $urlkonfiga_php_fpm
-#        if [[ -f $urlkonfiga_nginx_php_fpm ]] ;
-#                then
-#                urlkonfiga_nginx_without_php_fpm=`echo $urlkonfiga_nginx_php_fpm | awk -F '.back' '{print $1}'`
-#                mv $urlkonfiga_nginx_php_fpm $urlkonfiga_nginx_without_php_fpm
-#        fi
-#fi
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8071;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 3
-}
-
-function dobavlenie_konfig_fail_v_apache_php72 {
-docker_apache_php72
-clear
-echo -e "${CYAN}Укажи для какого сайта php-7.2 должен работать как модуль apache ?${NORMAL}"
-grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker |  awk '{print $2}'
-echo ""
-read viborsaita
-urlkonfiga=`grep -r ServerName /etc/httpd/conf.d/ |grep -vi docker | grep $viborsaita  | awk -F ':' '{print $1}'`
-konf_file=`ls $urlkonfiga | awk -F '/' '{print $5}'`
-if ! [ -d /etc/httpd/conf.d/docker72 ]
-then
-mkdir -p /etc/httpd/conf.d/docker72
-fi
-echo "<VirtualHost *:8072>" > /etc/httpd/conf.d/docker72/$konf_file
-cat $urlkonfiga | grep -Ei 'ServerAdmin|DocumentRoot|ServerName|ServerAlias|ErrorLog|CustomLog' >> /etc/httpd/conf.d/docker72/$konf_file
-echo '        <IfModule prefork.c>
-          LoadModule php7_module modules/libphp7.so
-        </IfModule>
-        <IfModule !prefork.c>
-          LoadModule php7_module modules/libphp7-zts.so
-        </IfModule>
-        <FilesMatch \.php$>
-            SetHandler application/x-httpd-php
-        </FilesMatch>
-        AddType text/html .php
-        DirectoryIndex index.php
-</VirtualHost>' >> /etc/httpd/conf.d/docker72/$konf_file
-
-docker exec apache_php72 service  httpd restart
-
-############# данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-
-udalenie_konfigov_php_fpm
-
-
-
-#urlkonfiga_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep PHP_FPM`
-#urlkonfiga_nginx_php_fpm=`grep -r server_name /etc/nginx/conf.d/ | grep $viborsaita | awk -F ':' '{print $1}' | grep -v PHP_FPM | grep .back`
-#if [[ -f $urlkonfiga_php_fpm ]];
-#        then
-#        rm -rf $urlkonfiga_php_fpm
-#        if [[ -f $urlkonfiga_nginx_php_fpm ]] ;
-#                then
-#                urlkonfiga_nginx_without_php_fpm=`echo $urlkonfiga_nginx_php_fpm | awk -F '.back' '{print $1}'`
-#                mv $urlkonfiga_nginx_php_fpm $urlkonfiga_nginx_without_php_fpm
-#        fi
-#fi
-############ данное условие необходимо если ранее сайт работал в режиме php-fpm
-
-old_port=`grep 'proxy_pass ' /etc/nginx/conf.d/$konf_file | awk -F ':' '{print $3}' | awk -F ';' '{print $1}'`
-sed -i "s|proxy_pass http://127.0.0.1:${old_port};|proxy_pass http://127.0.0.1:8072;|" /etc/nginx/conf.d/$konf_file
-nginx -s reload
-sleep 4
-}
-clear
-echo -e "${CYAN}Укажи какая версия ${YELLOW}PHP ${CYAN}необходима, чтобы php на сайте работал как модуль apache?"
-echo -e "${CYAN}Отметим, что будет установлен ${RED}DOCKER ${CYAN}с соответствуещей версией"
-echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}php53${NORMAL}"
-echo -e "${WHITE}\"2\"${NORMAL} = ${YELLOW}php54${NORMAL}"
-echo -e "${WHITE}\"3\"${NORMAL} = ${YELLOW}php55${NORMAL}"
-echo -e "${WHITE}\"4\"${NORMAL} = ${YELLOW}php56${NORMAL}"
-echo -e "${WHITE}\"5\"${NORMAL} = ${YELLOW}php70${NORMAL}"
-echo -e "${WHITE}\"6\"${NORMAL} = ${YELLOW}php71${NORMAL}"
-echo -e "${WHITE}\"7\"${NORMAL} = ${YELLOW}php72${NORMAL}"
-echo -e "${WHITE}\"8\"${NORMAL} = ${MAGENTA}Установить все${NORMAL}"
-echo -e "${WHITE}\"0\"${NORMAL} = ${GREEN}Выход${NORMAL}"
-read otv
-case $otv in
-        1)
-        dobavlenie_konfig_fail_v_apache_php53
-        ;;
-        2)
-        dobavlenie_konfig_fail_v_apache_php54
-        ;;
-        3)
-        dobavlenie_konfig_fail_v_apache_php55
-        ;;
-        4)
-        dobavlenie_konfig_fail_v_apache_php56
-        ;;
-        5)
-        dobavlenie_konfig_fail_v_apache_php70
-        ;;
-        6)
-        dobavlenie_konfig_fail_v_apache_php71
-        ;;
-        7)
-        dobavlenie_konfig_fail_v_apache_php72
-        ;;
-        8)
-	clear
-        docker_apache_php53
-        docker_apache_php54
-        docker_apache_php55
-        docker_apache_php56
-        docker_apache_php70
-        docker_apache_php71
-        docker_apache_php72
-        ;;
-        0)
-        skript
-        ;;
-esac
-}
-
-
-function ustanovka_php_fpm {
-proverka_ustanovlennogo_PO
-if [[ "$php_fpm" != 'php-fpm' ]]; then
-versiaphp=`php -v | grep cli | awk '{print $2}' | head -1 | awk -F '.' '{print $1"."$2}'`
-
-if [ "$versiaOS" == 'centos7' ]; then
-   podkluchenie_repozitoria_remi_centos7
-fi
-if [ "$versiaOS" == 'centos6' ]; then
-   podkluchenie_repozitoria_remi_centos6
-fi
-
-case $versiaphp in
-        5.3)
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        5.4)
-        yum-config-manager --enable remi-php54
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        5.5)
-        yum-config-manager --enable remi-php55
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        5.6)
-        yum-config-manager --enable remi-php56
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        7.0)
-        yum-config-manager --enable remi-php70
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        7.1)
-        yum-config-manager --enable remi-php71
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-        7.2)
-        yum-config-manager --enable remi-php72
-        yum -y install php-fpm
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php-fpm
-                systemctl start php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php-fpm on
-                service php-fpm start
-        fi
-        ;;
-esac
-fi
-}
-
-
-
-function vibor_versii_php_fpm {
-clear
-echo -e "${WHITE}Какая версия php-fpm необходима:${NORMAL}"
-proverka_ustanovlennogo_PO
-versiaphp=`php -v | grep cli | awk '{print $2}' | head -1 | awk -F '.' '{print $1"."$2}'`
-        echo -e "${WHITE}\"1\" = ${NORMAL}Нативная: ${YELLOW}$versiaphp ${NORMAL}"
-        echo -e "${WHITE}\"4\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.4.9${NORMAL}"
-        echo -e "${WHITE}\"5\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.5.9${NORMAL}"
-        echo -e "${WHITE}\"6\"${NORMAL} = ${BLUE}PHP.${YELLOW}5.6.9${NORMAL}"
-        echo -e "${WHITE}\"7\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.0.9${NORMAL}"
-        echo -e "${WHITE}\"71\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.1.9${NORMAL}"
-        echo -e "${WHITE}\"72\"${NORMAL} = ${BLUE}PHP.${YELLOW}7.2.5${NORMAL}"
-	echo -e "${WHITE}\"0\"${NORMAL} = ${GREEN}Выход${NORMAL}"
-read otv_ver
-
-echo "$otv_ver" > $p/otvet_versia
-if [[ $otv_ver == '0' ]];
-	then
-	rm -rf $p/otvet_versia
-fi
-case $otv_ver in
-        1)
-        if [[ "$php_fpm" != "php-fpm" ]];
-        then
-        ustanovka_php_fpm
-        fi
-        ;;
-        4)
-        if [[ "$php54_php_fpm" != "php54-php-fpm" ]];
-        then
-        ustanovka_php_fpm
-        yum -y install php54-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9054|" /opt/remi/php54/root/etc/php-fpm.d/www.conf
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php54-php-fpm
-                systemctl start php54-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php54-php-fpm on
-                service php54-php-fpm start
-        fi
-        fi
-        ;;
-        5)
-        ustanovka_php_fpm
-        if [[ "$php55_php_fpm" != "php55-php-fpm" ]];
-        then
-        yum -y install php55-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9055|" /opt/remi/php55/root/etc/php-fpm.d/www.conf
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php55-php-fpm
-                systemctl start php55-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php55-php-fpm on
-                service php55-php-fpm start
-        fi
-        fi
-        ;;
-        6)
-        ustanovka_php_fpm
-        if [[ "$php56_php_fpm" != "php56-php-fpm" ]];
-        then
-        yum -y install php56-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9056|" /opt/remi/php56/root/etc/php-fpm.d/www.conf
-                if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php56-php-fpm
-                systemctl start php56-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php56-php-fpm on
-                service php56-php-fpm start
-        fi
-        fi
-        ;;
-        7)
-        ustanovka_php_fpm
-        if [[ "$php70_php_fpm" != "php70-php-fpm" ]];
-        then
-        yum -y install php70-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9070|" /etc/opt/remi/php70/php-fpm.d/www.conf
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php70-php-fpm
-                systemctl start php70-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php70-php-fpm on
-                service php70-php-fpm start
-        fi
-        fi
-        ;;
-        71)
-        ustanovka_php_fpm
-        if [[ "$php71_php_fpm" != "php71-php-fpm" ]];
-        then
-        yum -y install php71-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9071|" /etc/opt/remi/php71/php-fpm.d/www.conf
-        if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php71-php-fpm
-                systemctl start php71-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php71-php-fpm on
-                service php71-php-fpm start
-        fi
-        fi
-        ;;
-        72)
-        ustanovka_php_fpm
-        if [[ "$php72_php_fpm" != "php72-php-fpm" ]];
-        then
-        yum -y install php72-php-fpm
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:9072|" /etc/opt/remi/php72/php-fpm.d/www.conf
-                if [ "$versiaOS" == 'centos7' ]; then
-                systemctl enable php72-php-fpm
-                systemctl start php72-php-fpm
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                chkconfig php72-php-fpm on
-                service php72-php-fpm start
-        fi
-        fi
-        ;;
-        0)
-	clear
-	skript
-        ;;
-esac
-}
-
-function dob_fpm_conf {
-vibor_versii_php_fpm
-clear
-otv_ver=`cat $p/otvet_versia`
-rm -rf $p/otvet_versia
-echo -e "${CYAN}Укажи для какого сайта необходимо изменить режим работы на ${RED}PHP-FPM${NORMAL}"
-grep -r server_name /etc/nginx/conf.d/ | grep -vE 'default.conf|*.back|*.PHP_FPM.conf' |  awk '{print $2}' | sort| uniq
-
-read viborsaita
-echo "" > $p/php-fpm
-find /opt/remi/php*/root/etc/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/opt/remi/php*/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/php-fpm.d/ -name ""$viborsaita".conf*" 2>/dev/null >> $p/php-fpm
-find /etc/nginx/conf.d/ -name ""$viborsaita".PHP_FPM.conf"  >> $p/php-fpm
-for i in `cat $p/php-fpm`; do rm -rf $i 2>/dev/null; done
-
-if [[ -f "/etc/nginx/conf.d/$viborsaita".conf-before_PHP_FPM ]]; then
-        mv /etc/nginx/conf.d/"$viborsaita".conf-before_PHP_FPM /etc/nginx/conf.d/"$viborsaita".conf
-fi
-
-konf_file=`ls /etc/nginx/conf.d/"$viborsaita".conf |awk -F '/' '{print $5}'`
-user_group=`cat /etc/nginx/conf.d/"$viborsaita".conf | grep root | awk -F '/' '{print $4}'`
-cat /etc/php-fpm.d/www.conf | grep -E '\[www\]|^user|^group|^listen|^listen.allowed_clients|pm = dynamic|^pm.max_children|^pm.start_servers|^slowlog|php_admin_value\[error_log\]|php_admin_flag\[log_errors\]|^;php_admin_value\[memory_limit\]|php_value\[session.save_handler\]|php_value\[session.save_path\]|php_value\[soap.wsdl_cache_dir\]|^pm.min_spare_servers|^pm.max_spare_servers' > /etc/php-fpm.d/$konf_file
-sed -i 's|\;php_admin_value\[memory_limit\] \= 128M|php_admin_value\[memory_limit\] \= 128M|' /etc/php-fpm.d/$konf_file
-
-
-sed -i "s|user \= apache|user \= ${user_group}|" /etc/php-fpm.d/$konf_file
-sed -i "s|group \= apache|group \= ${user_group}|" /etc/php-fpm.d/$konf_file
-sed -i "s|\[www\]|\[${user_group}\]|" /etc/php-fpm.d/$konf_file
-port_usera_esli_est=`grep -rE 'user =|listen' /etc/php-fpm.d/ | grep $user_group | grep -vE '9000|listen.allowed_clients|9053|9054|9055|9056|9070|9071|9072' | grep listen | awk -F ':' '{print $3}'`
-
-if [[ $port_usera_esli_est != '' ]];
-        then
-        port=`echo $port_usera_esli_est | tail -1`
-        sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:${port}|" /etc/php-fpm.d/$konf_file
-                else
-                poslednij_port=`netstat -ntpl | grep php-fpm |awk '{print $4}' | awk -F ':' '{print $2}'| grep -vE '9053|9054|9055|9056|9070|9071|9072' | sort |tail -1`
-                svobodnij_port=$(($poslednij_port + 1))
-                port=`echo $svobodnij_port`
-                sed -i "s|listen = 127.0.0.1:9000|listen = 127.0.0.1:${port}|" /etc/php-fpm.d/$konf_file
-fi
-
-###############
-#nginx  проксирвоание сайта на php-fpm
-###############
-
-cat /etc/nginx/conf.d/"$viborsaita".conf | grep -vE '^location  \/|^proxy_pass|^proxy_set_header|^proxy_set_header|^proxy_set_header|^proxy_pass_header|}' > /etc/nginx/conf.d/"$viborsaita".PHP_FPM.conf
-url_saita=`cat /etc/nginx/conf.d/"$viborsaita".PHP_FPM.conf | grep root | awk '{print $2}' | awk -F ';' '{print $1}'`
-echo "}
-location / {
-root "$url_saita";
-index index.html index.htm index.php;
-}
-location ~ .php$ {
-include /etc/nginx/fastcgi_params;
-fastcgi_pass 127.0.0.1:"$port";
-fastcgi_index index.php;
-fastcgi_param SCRIPT_FILENAME $url_saita\$fastcgi_script_name;
-    }
-} " >> /etc/nginx/conf.d/"$viborsaita".PHP_FPM.conf
-sed -i '0,/location \/ {/s///' /etc/nginx/conf.d/"$viborsaita".PHP_FPM.conf  #убирает первое вхождение locanion / так как дублиируется
-mv /etc/nginx/conf.d/"$viborsaita".conf /etc/nginx/conf.d/"$viborsaita".conf-before_PHP_FPM
-###############
-#nginx  проксирвоание сайта на php-fpm
-###############
-
-
-proverka_ustanovlennogo_PO
-case $otv_ver in
-        1)
-        if [[ "$php_fpm" == "php-fpm" ]];
-                then
-                echo "ok"
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart php-fpm
-                systemctl restart nginx
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart
-                service nginx restart
-
-        fi
-        ;;
-        4)
-        if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                mv /etc/php-fpm.d/$konf_file /opt/remi/php54/root/etc/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-        5)
-        if [[ "$php55_php_fpm" == "php55-php-fpm" ]];  then
-                mv /etc/php-fpm.d/$konf_file /opt/remi/php55/root/etc/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-        6)
-        if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                mv /etc/php-fpm.d/$konf_file /opt/remi/php56/root/etc/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-        7)
-        if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                mv /etc/php-fpm.d/$konf_file /etc/opt/remi/php70/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-        71)
-        if [[ "$php71_php_fpm" == "php71-php-fpm" ]];
-        then
-                mv /etc/php-fpm.d/$konf_file /etc/opt/remi/php71/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm 1>&2>/dev/null
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart 1>&2>/dev/null
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-        72)
-        if [[ "$php72_php_fpm" == "php72-php-fpm" ]];
-        then
-                mv /etc/php-fpm.d/$konf_file /etc/opt/remi/php72/php-fpm.d/
-        fi
-        if [ "$versiaOS" == 'centos7' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                systemctl restart php54-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                systemctl restart php55-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                systemctl restart php56-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                systemctl restart php70-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                systemctl restart php71-php-fpm 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                systemctl restart php72-php-fpm
-                fi
-                systemctl restart nginx
-                systemctl restart php-fpm 1>&2>/dev/null
-        fi
-        if [ "$versiaOS" == 'centos6' ]; then
-                if [[ "$php54_php_fpm" == "php54-php-fpm" ]]; then
-                service php54-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php55_php_fpm" == "php55-php-fpm" ]]; then
-                service php55-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php56_php_fpm" == "php56-php-fpm" ]]; then
-                service php56-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php70_php_fpm" == "php70-php-fpm" ]]; then
-                service php70-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php71_php_fpm" == "php71-php-fpm" ]]; then
-                service php71-php-fpm restart 1>&2>/dev/null
-                fi
-                if [[ "$php72_php_fpm" == "php72-php-fpm" ]]; then
-                service php72-php-fpm restart
-                fi
-                service php-fpm restart 1>&2>/dev/null
-                service nginx restart
-        fi
-        ;;
-esac
-}
-
-##################################
-######nexus begin#################
-##################################
-
-function ustanovka_nexus {
-clear
-if [[ "$docker" != "docker" ]];
-        then
-        ustanovka_DOCKER
-fi
-
-
-svobodnie_porti=`netstat -ntpl | grep -iE '8081'`
-if [[ "$svobodnie_porti" != '' ]];
- then
- echo -e "${WHITE}Порт ${RED}8081 занят, ${WHITE}поэтому дальнейшая установка не возможна${NORMAL}"
-  else
-  proverka_est_li_image_nexus=`docker images| grep 'sonatype/nexus3'| awk '{print $1}' | awk -F '/' '{print $2}'`
-        if [[ "$proverka_est_li_image_nexus" != "nexus3" ]];
-         then
-         echo -e "${WHITE}Образа для nexus нет, поэтому скачаем его${NORMAL}"
-         echo ""
-         docker pull sonatype/nexus3
-         echo ""
-        fi
-  proverka_est_li_container_nexus_nezapushenij=`docker ps -a | grep -E 'nexus|Exited' | awk '{print $NF}'`
-        if [[ "$proverka_est_li_container_nexus_nezapushenij" == "nexus" ]];
-         then
-         echo -e "${WHITE}Такой контейнер уже есть, но не запущен, поэтому мы его удалим и запустим по новой${NORMAL}"
-         echo ""
-         docker rm -f nexus
-         echo ""
-        fi
-  echo -e "${WHITE}Укажи в какой директории должна храниться база nexus.${NORMAL}"
-  echo -e "${WHITE}Отметим, что должно быть ${RED}НЕ МЕНЕЕ 5 гб свободного дисково пространства${NORMAL}"
-  echo ""
-  read otv_nexus
-        if ! [ -d "$otv_nexus" ]; then
-         echo ""
-         echo -e "${RED}Такой директории нет, ${WHITE}но мы её создали${NORMAL}"
-         mkdir -p $otv_nexus
-         chown -R 200 $otv_nexus
-        fi
-  echo ""
-  echo -e "${WHITE}Попробуем поднять контейнер${NORMAL}"
-  docker run -d -p 8081:8081 --name nexus -v $otv_nexus:/nexus-data sonatype/nexus3
-  echo ""
-  echo -e "${WHITE}Подождём секунд 40 и посмотрим, что там в логе у контейнера${NORMAL}"
-  sleep 40
-  docker logs nexus| tail -5
-  echo "
-
-"
-echo "________________________________________________________________"
-fi
-}
-
-##################################
-######nexus end###################
-##################################
-
-###################################
-###########ansible begin###########
-###################################
-
-function ustanovka_ansible {
-if [[ "$ansible" != 'ansible' ]];
-	then
-	adduser ansible
-	usermod -a -G wheel ansible
-	yum -y install ansible
-        sed -i 's|#inventory      = /etc/ansible/hosts|inventory      = /etc/ansible/hosts|' /etc/ansible/ansible.cfg 
-        sed -i 's|#forks          = 5|forks          = 5|' /etc/ansible/ansible.cfg 
-	sed -i 's|#roles_path    = /etc/ansible/roles|roles_path    = /etc/ansible/roles:/usr/share/ansible/roles|' /etc/ansible/ansible.cfg
-	sed -i 's|#host_key_checking = False|host_key_checking = False|' /etc/ansible/ansible.cfg
-	sed -i 's|#log_path = /var/log/ansible.log|log_path = /var/log/ansible.log|' /etc/ansible/ansible.cfg
-	sed -i 's|#private_key_file = /path/to/file|private_key_file = /home/ansible/.ssh/id_rsa|' /etc/ansible/ansible.cfg
-	wheel=`cat /etc/sudoers| grep 'NOPASSWD: ALL' | grep wheel| awk '{print $1}' | awk -F '%' '{print $2}'`
-	if [[ "$wheel" != 'wheel' ]];
-		then
-		echo '%wheel  ALL=(ALL)       NOPASSWD: ALL' >> /etc/sudoers
-	fi
-	yum install git -y
-	git clone git@github.com:midnight47/ansible-playbook.git
-	mkdir -p /etc/ansible/role_from_git
-	mv ansible-playbook/* /etc/ansible/role_from_git/
-	clear
-	echo "скачанные роли и плейбуки эелать в директории /etc/ansible/role_from_git/"
-	ls -lah /etc/ansible/role_from_git/
-	sleep 10
-fi
-}
-
-
-###################################
-###########ansible end#############
-###################################
-
-
-
-function ustanovka_nano_mc {
-
-nano=`rpm -qa | grep nano | awk -F "-" '{print $1}'`
-mc=`rpm -qa | grep mc | awk -F "-" '{print $1}' | grep ^mc`
-if  [[ "$nano" != 'nano' ]];
-        then
-        yum -y install nano
-fi
-if  [[ "$mc" != 'mc' ]];
-        then
-        yum -y install mc
-fi
-echo ""
-echo "Включим отображение цвета в редакторе nano"
-echo ""
-echo "" > /usr/share/nano/mysettings.nanorc
-cat <<EOF>> /usr/share/nano/mysettings.nanorc
-#config file highlighting
-
-syntax "conf" "(\.(conf|config|cfg|cnf|rc|lst|list|defs|ini|desktop|mime|types|preset|cache|seat|service|htaccess)$|(^|/)(\w*crontab|mirrorlist|group|hosts|passwd|rpc|netconfig|shadow|fstab|inittab|inputrc|protocols|sudoers)$|conf.d/|.config/)"
-
-# default text
-color magenta "^.*$"
-# special values
-icolor brightblue "(^|\s|=)(default|true|false|on|off|yes|no)(\s|$)"
-# keys
-icolor cyan "^\s*(set\s+)?[A-Z0-9_\/\.\%\@+-]+\s*([:]|\>)"
-# commands
-color blue "^\s*set\s+\<"
-# punctuation
-color blue "[.]"
-# numbers
-color red "(^|\s|[[/:|<>(){}=,]|\])[-+]?[0-9](\.?[0-9])*%?($|\>)"
-# keys
-icolor cyan "^\s*(\$if )?([A-Z0-9_\/\.\%\@+-]|\s)+="
-# punctuation
-color blue "/"
-color brightwhite "(\]|[()<>[{},;:=])"
-color brightwhite "(^|\[|\{|\:)\s*-(\s|$)"
-# section headings
-icolor brightyellow "^\s*(\[([A-Z0-9_\.-]|\s)+\])+\s*$"
-color brightcyan "^\s*((Sub)?Section\s*(=|\>)|End(Sub)?Section\s*$)"
-color brightcyan "^\s*\$(end)?if(\s|$)"
-# URLs
-icolor green "\b(([A-Z]+://|www[.])[A-Z0-9/:#?&$=_\.\-]+)(\b|$| )"
-# XML-like tags
-icolor brightcyan "</?\w+((\s*\w+\s*=)?\s*("[^"]*"|'[^']*'|!?[A-Z0-9_:/]))*(\s*/)?>"
-# strings
-color yellow "\"(\\.|[^"])*\"""'(\\.|[^'])*'"
-# comments
-color white "#.*$"
-color blue "^\s*##.*$"
-color white "^;.*$"
-color white start="<!--" end="-->""
-
-# XML-like tags
-icolor brightcyan "</?\w+((\s*\w+\s*=)?\s*("[^"]*"|'[^']*'|!?[A-Z0-9_:/]))*(\s*/)?>"
-# strings
-color yellow "\"(\\.|[^"])*\"""'(\\.|[^'])*'"
-# comments
-color white "#.*$"
-color blue "^\s*##.*$"
-color white "^;.*$"
-color white start="<!--" end="-->""
 EOF
+            done
+            write_config /etc/yum.repos.d/remi.repo < "$tmp/remi.repo"
+        else
+            yum -y install "https://rpms.remirepo.net/enterprise/remi-release-$version.rpm"
+        fi
+    fi
+}
+# Выполняет команду управления службой через systemctl или средства CentOS 6.
+service_do() {
+    if el6; then
+        if [[ $2 == enable ]]; then chkconfig "$1" on; else service "$1" "$2"; fi
+    else
+        systemctl "$2" "$1"
+    fi
+}
+# Включает автозапуск службы и выполняет указанное действие, по умолчанию перезапуск.
+activate() { service_do "$1" enable; service_do "$1" "${2:-restart}"; }
 
-echo "" > /usr/share/nano/php.nanorc
-cat <<EOF>> /usr/share/nano/php.nanorc
+# === Изменение файлов и откат при ошибке ===
+# Перед первым изменением запоминает путь и сохраняет копию исходного файла или ссылки.
+remember() {
+    local file=$1 i
+    for i in "${saved[@]}"; do [[ $i != "$file" ]] || return 0; done
+    [[ ! -d $file ]] || fail "Ожидался файл $file"
+    if [[ -e $file || -L $file ]]; then cp -a -- "$file" "$tmp/${#saved[@]}"; fi
+    saved+=("$file")
+}
+# Записывает данные из stdin с заданными правами. Отказывается заменять символическую ссылку.
+write_config() {
+    local file=$1
+    remember "$file"
+    [[ ! -L $file ]] || fail "Ссылка вместо файла $file"
+    cat > "$tmp/new"
+    install -m "${2:-644}" "$tmp/new" "$file"
+}
+# Сохраняет файл для отката перед удалением.
+drop_config() {
+    if [[ -f $1 || -L $1 ]]; then remember "$1"; rm -f -- "$1"; fi
+}
+# При ошибке восстанавливает отмеченные файлы в обратном порядке и перезапускает службы из списка restarted.
+# Установка пакетов, изменения учётных записей и операции с базами данных этим механизмом не отменяются.
+finish() {
+    local rc=$? i f failed=0
+    trap - EXIT
+    set +e
+    if (( rc && ${#saved[@]} )); then
+        echo 'Возвращаю прежние конфиги.' >&2
+        for ((i=${#saved[@]}-1; i>=0; i--)); do
+            f=${saved[i]}
+            rm -f -- "$f"
+            if [[ -e $tmp/$i || -L $tmp/$i ]]; then cp -a -- "$tmp/$i" "$f" || failed=1; fi
+        done
+        for f in "${built_pools[@]}"; do sync_built_fpm "$f" || failed=1; done
+        for f in "${restarted[@]}"; do service_do "$f" restart; done
+    fi
+    if (( failed )); then
+        printf 'Не все конфиги восстановлены. Копии сохранены в %s\n' "$tmp" >&2
+    else
+        rm -rf -- "${tmp:?}"
+    fi
+    exit "$rc"
+}
+# Вносит службу в список для повторного перезапуска на случай отката.
+restart_checked() {
+    restarted+=("$1")
+    activate "$1"
+}
 
-## Here is an example for PHP
-##
-syntax "php" "\.php[2345s~]?$"
+# === Apache и Nginx ===
+# Согласует порт Apache с директивами виртуальных хостов. При работе за Nginx переводит их на 8080.
+apache_port() {
+    local file old
+    old=$(awk '$1=="Listen" && ($2==80 || $2==8080) {print $2; exit}' "$ports")
+    [[ $old ]] || fail "Проверьте Listen в $ports"
+    if [[ $old != "$port" ]]; then
+        yesno "Перевести Apache с порта $old на $port?" \
+            "Изменятся Listen и виртуальные хосты скрипта. Apache будет перезапущен. При отказе настройка сайта прервётся." || cancel
+        remember "$ports"
+        sed -i -r "s/^([[:space:]]*Listen[[:space:]]+)$old([[:space:]]*)$/\1$port\2/;
+            s/^#?(NameVirtualHost \*|ServerName www\.example\.com):$old$/\1:$port/" "$ports"
+        for file in "$apdir"/*.conf; do
+            [[ -f $file ]] || continue
+            if grep -Eq '^[[:space:]]*DocumentRoot /var/www/[^/]+/site/' "$file"; then
+                if [[ $port == 8080 ]]; then proxy_existing "$file"; fi
+                remember "$file"
+                sed -i "s|<VirtualHost \*:$old>|<VirtualHost *:$port>|" "$file"
+            fi
+        done
+    fi
+    if el6 && ! grep -q "^NameVirtualHost \*:$port" "$ports"; then
+        remember "$ports"
+        echo "NameVirtualHost *:$port" >> "$ports"
+    fi
+}
+# Создаёт для прежнего сайта прокси на Apache, если у сайта ещё нет конфигурации Nginx.
+proxy_existing() {
+    local file=${1##*/} hosts
+    [[ ! -e $ngdir/$file && ! -e $ngdir/${file%.conf}.PHP_FPM.conf ]] || return 0
+    hosts=$(awk '$1=="ServerName" || $1=="ServerAlias" {for(i=2;i<=NF;i++) printf "%s ",$i}' "$1")
+    [[ $hosts =~ ^[a-zA-Z0-9._*\ -]+$ ]] || fail "Проверьте имена сайтов в $1"
+    mkdir -p "$ngdir"
+    write_config "$ngdir/$file" <<EOF
+server {
+    listen 80;
+    server_name $hosts;
+    client_max_body_size 50m;
+    location / {
+        proxy_set_header Host \$http_host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_pass http://127.0.0.1:8080;
+    }
+}
+EOF
+}
+# При предупреждении AH00558 задаёт глобальный ServerName из имени машины или использует localhost.
+apache_name() {
+    local check host file=$apdir/webserv-servername.conf
+    check=$("$actl" -t 2>&1) || fail "$check"
+    [[ $check == *AH00558* ]] || return 0
+    host=$(hostname -f 2>/dev/null || :)
+    [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z0-9-]+$ ]] || host=localhost
+    if deb; then file=/etc/apache2/conf-available/webserv-servername.conf; fi
+    write_config "$file" <<< "ServerName $host"
+    if deb; then
+        remember /etc/apache2/conf-enabled/webserv-servername.conf
+        a2enconf webserv-servername
+    fi
+}
+# Устанавливает недостающие веб-службы и определяет, кто будет принимать запросы на порту 80.
+setup_web() {
+    local front=0
+    if ! installed "$apache"; then
+        yesno 'Установить Apache?' 'Apache нужен для виртуальных хостов. Сервер установится из репозитория и будет добавлен в автозагрузку. При отказе настройка сайта прервётся.' || cancel
+        if deb; then
+            packages apache2
+            a2enmod rewrite
+        else
+            epel
+            packages httpd mod_fcgid
+            sed -i -E 's/^ServerTokens .*/ServerTokens Prod/; s/^ServerSignature .*/ServerSignature Off/' "$ports"
+        fi
+    fi
+    apache_name
+    if installed nginx || has nginx || yesno 'Установить Nginx перед Apache?' \
+        'Да — Nginx примет запросы на порту 80, отдаст статику и передаст остальные запросы Apache на 8080 или напрямую PHP-FPM. Нет — Apache останется на порту 80.'; then front=1; fi
+    if [[ $mode == docker && $front == 0 ]]; then fail 'Для сайта в Docker нужен Nginx'; fi
+    # Когда Nginx занимает порт 80, Apache принимает переданные ему запросы на 8080.
+    port=$((80 + 8000 * front))
+    apache_port
+    if (( front )); then
+        # Перед установкой Nginx освобождаем порт 80, чтобы служба могла сразу запуститься.
+        if ! has nginx; then
+            "$actl" -t
+            restart_checked "$apache"
+            epel
+            packages nginx
+        fi
+        if deb; then
+            a2enmod remoteip
+            remember /etc/apache2/conf-enabled/webserv-remoteip.conf
+        elif has getenforce && [[ $(getenforce) == Enforcing ]]; then
+            if ! getsebool httpd_can_network_connect | grep -q ' on$'; then
+                if yesno 'Разрешить HTTP-прокси сетевые подключения в SELinux?' 'Параметр httpd_can_network_connect будет включён постоянно для веб-служб. Без него SELinux может блокировать передачу запросов от Nginx к Apache.'; then
+                    setsebool -P httpd_can_network_connect on
+                fi
+            fi
+        fi
+        # Передаём Apache адрес клиента через доверенный локальный прокси. На CentOS 6 для этого нужен mod_rpaf.
+        if ! el6; then
+            local remote=$apdir/webserv-remoteip.conf
+            if deb; then remote=/etc/apache2/conf-available/webserv-remoteip.conf; fi
+            write_config "$remote" <<'EOF'
+RemoteIPHeader X-Forwarded-For
+RemoteIPInternalProxy 127.0.0.1
+EOF
+            if deb; then a2enconf webserv-remoteip; fi
+        elif [[ ! -f $apdir/mod_rpaf.conf ]]; then
+            if [[ ! -f /etc/httpd/modules/mod_rpaf.so ]]; then
+                if yum -q list available mod_rpaf >/dev/null 2>&1; then packages mod_rpaf; fi
+            fi
+            if [[ ! -f /etc/httpd/modules/mod_rpaf.so ]]; then
+                echo 'mod_rpaf не найден. Apache увидит адрес прокси.'
+                return 0
+            fi
+            write_config "$apdir/mod_rpaf.conf" <<'EOF'
+LoadModule rpaf_module modules/mod_rpaf.so
+RPAFenable On
+RPAFproxy_ips 127.0.0.1
+RPAFheader X-Forwarded-For
+EOF
+        fi
+    fi
+}
+# Проверяет синтаксис конфигураций перед перезапуском Apache и Nginx.
+apply_web() {
+    if [[ -f $ports ]]; then "$actl" -t; fi
+    if has nginx; then nginx -t; fi
+    if [[ -f $ports ]]; then restart_checked "$apache"; fi
+    if has nginx; then restart_checked nginx; fi
+}
 
-## php markings
+# === Параметры сайта и шаблоны виртуальных хостов ===
+# Для нового и выбранного из списка домена используем одинаковые пути и псевдоним www.
+domain_paths() {
+    conf=$apdir/$site.conf
+    ng=$ngdir/$site.conf
+    alias=www.$site
+}
+# Проверяет владельца и вычисляет пути к сайту, журналам и обёрткам FastCGI в /var/www.
+site_paths() {
+    [[ $owner =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || fail 'Неизвестный владелец сайта'
+    group=$(id -gn "$owner")
+    [[ $(id -u "$owner") != 0 ]] || fail 'Пользователь root не подходит'
+    home=/var/www/$owner
+    root=$home/site/$site
+    logs=$home/logs
+    cgi=$home/php-cgi
+}
+# Создаёт недостающие каталоги и передаёт владельцу сайта каталог с файлами и каталог CGI.
+site_dirs() {
+    local d
+    for d in "$home" "$home/site" "$root" "$logs" "$cgi"; do
+        [[ ! -L $d ]] || fail "Ссылка вместо каталога $d"
+        if [[ ! -d $d ]]; then mkdir -m 755 "$d"; fi
+    done
+    chown "$owner:$group" "$root" "$cgi"
+}
+# Читает прежние настройки Nginx и уточняет лимит загрузки. Для полей формы добавляет 2 МБ.
+site_options() {
+    local value
+    gzip=off limit=20
+    if [[ -f $ng ]]; then
+        if grep -Eq '^[[:space:]]*gzip[[:space:]]+on' "$ng"; then gzip=on; fi
+        value=$(awk '$1=="client_max_body_size" {print int($2);exit}' "$ng")
+        if [[ $value =~ ^[1-9][0-9]{0,4}$ ]]; then
+            limit=$value
+            if (( limit > 2 )) && grep -q '^# webserv' "$ng"; then limit=$((limit-2)); fi
+        fi
+    elif (( port == 8080 )) && yesno "Включить gzip для $site?" 'Nginx будет сжимать текстовые ответы, CSS, JavaScript и JSON. Это снижает трафик за счёт дополнительной работы процессора.'; then gzip=on
+    fi
+    ask value "Размер загрузки для $site, МБ [$limit]" \
+        "Укажите лимит одного файла. Enter оставит $limit МБ. Для всего запроса скрипт добавит ещё 2 МБ на поля формы." size
+    limit=${value:-$limit}
+    [[ $limit =~ ^[1-9][0-9]{0,4}$ ]] || fail 'Нужен положительный размер в МБ'
+    body=$((limit + 2))
+}
+# Формирует виртуальный хост Apache с обработчиком PHP для выбранного режима.
+apache_site() {
+    local grant='Require all granted'
+    if el6 && [[ $mode != docker ]]; then grant=$'Order allow,deny\n    Allow from all'; fi
+    cat <<EOF
+<VirtualHost *:$1>
+    ServerName ${servername:-$site}
+    ServerAlias $alias
+    ServerAdmin webmaster@$site
+    DocumentRoot $root
+    ErrorLog $logs/$site.error.log
+    CustomLog $logs/$site.access.log common
+    DirectoryIndex index.php index.html
+    <Directory "$root">
+        $grant
+        Options +FollowSymLinks -Indexes +ExecCGI
+        AllowOverride All
+    </Directory>
+EOF
+    case $mode in
+        cgi) cat <<EOF
+    SuexecUserGroup $owner $group
+    FcgidMaxRequestLen $((body * 1048576))
+    FcgidWrapper $wrapper .php
+    <FilesMatch "\.php$">
+        SetHandler fcgid-script
+    </FilesMatch>
+EOF
+            ;;
+        module|docker) cat <<EOF
+    <FilesMatch "\.php$">
+        SetHandler application/x-httpd-php
+    </FilesMatch>
+    php_value upload_max_filesize ${limit}M
+    php_value post_max_size ${body}M
+EOF
+            ;;
+        fpm) cat <<EOF
+    <FilesMatch "\.php$">
+        SetHandler "proxy:unix:$socket|fcgi://localhost/"
+    </FilesMatch>
+EOF
+            ;;
+        disabled) echo '    Redirect 403 /' ;;
+    esac
+    echo '</VirtualHost>'
+}
+# Формирует конфигурацию Nginx. Статику отдаёт сам Nginx, остальные запросы идут в PHP-FPM или на HTTP-сервер.
+nginx_site() {
+    cat <<EOF
+# webserv — 2 МБ на служебные поля POST
+server {
+    listen 80;
+    server_name $site $alias;
+    root $root;
+    access_log $logs/$site.nginx.access.log combined;
+    error_log $logs/$site.nginx.error.log error;
+    client_max_body_size ${body}m;
+    server_tokens off;
+    gzip $gzip;
+    gzip_comp_level 4;
+    gzip_min_length 1024;
+    gzip_types text/css text/plain text/javascript text/xml application/json application/javascript application/xml application/xml+rss;
+    gzip_vary on;
+    gzip_http_version 1.0;
+    gzip_disable "msie6";
+    location ~ /\.ht { deny all; }
+    location ~* \.(jpg|jpeg|gif|png|ico|css|zip|tgz|gz|rar|bz2|doc|xls|exe|pdf|ppt|txt|tar|wav|bmp|rtf|swf|js|html|htm)$ { try_files \$uri =404; }
+EOF
+    if [[ $mode == fpm ]]; then
+        cat <<EOF
+    index index.php index.html index.htm;
+    location / { try_files \$uri \$uri/ /index.php?\$query_string; }
+    location ~ \.php$ {
+        try_files \$uri =404;
+        include /etc/nginx/fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_pass unix:$socket;
+    }
+EOF
+    else
+        cat <<EOF
+    location / {
+        proxy_pass http://127.0.0.1:$backend;
+        proxy_set_header Host \$http_host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_pass_header Set-Cookie;
+    }
+EOF
+    fi
+    echo '}'
+}
+
+# === Источники и выбор версии PHP ===
+# Подбирает кодовое имя выпуска для репозиториев APT.
+apt_suite() {
+    case $os:$version in
+        debian:12) suite=bookworm ;; debian:13) suite=trixie ;;
+        ubuntu:24.04) suite=noble ;; ubuntu:26.04) suite=resolute ;;
+    esac
+}
+# Задаёт адрес стороннего репозитория PHP для Debian или Ubuntu.
+php_repo_info() {
+    apt_suite
+    if [[ $os == debian ]]; then
+        provider=Sury uri=https://packages.sury.org/php
+    else
+        provider=ppa:ondrej/php uri=https://ppa.launchpadcontent.net/ondrej/php/ubuntu
+    fi
+}
+# Ищет записи Sury или PPA ondrej/php в файлах источников APT.
+php_repo_enabled() {
+    local pattern='packages\.sury\.org/php'
+    [[ $os != ubuntu ]] || pattern='ppa\.launchpad(content)?\.net/ondrej/php/ubuntu'
+    grep -Eqs "^[[:space:]]*(deb[[:space:]]|URIs:).*$pattern" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.{list,sources}
+}
+# После подтверждения проверяет наличие пакетов для архитектуры и подпись индекса репозитория.
+# Привязывает ключ к новому источнику и обновляет APT. При успешном обновлении источник остаётся в системе.
+php_add_repo() {
+    local src=/etc/apt/sources.list.d/webserv-php.sources key=/etc/apt/keyrings/webserv-php.gpg
+    local previous=${#saved[@]} arch
+    local fingerprint=B8DC7E53946656EFBCE4C1DD71DAEAAB4AD4CAB6
+    yesno "Подключить $provider для $suite?" \
+        "Сторонний источник $uri будет доступен APT для всей системы и может изменить кандидатов обновления. Пакеты PHP выберете отдельно. Источник останется после выхода из меню." || cancel
+    [[ ! -e $src && ! -e $key ]] || fail "Проверьте существующие файлы $src и $key"
+    packages ca-certificates curl
+    curl -fsSL --max-time 30 "$uri/dists/$suite/InRelease" -o "$tmp/php-release"
+    arch=$(dpkg --print-architecture)
+    if ! awk -v file="main/binary-$arch/Packages" '$3==file && $2>0 {available=1} END{exit !available}' "$tmp/php-release"; then
+        local msg="В $provider нет пакетов для $suite ($arch). Используйте исходники или Docker."
+        if screen_ready; then ui_result "$msg"; else echo "$msg"; fi
+        return 0
+    fi
+    if ! has gpgv; then packages gpgv; fi
+    mkdir -p /etc/apt/keyrings
+    if [[ $os == debian ]]; then
+        curl -fsSL --max-time 60 https://packages.sury.org/debsuryorg-archive-keyring.deb -o "$tmp/sury.deb"
+        dpkg-deb -x "$tmp/sury.deb" "$tmp/sury"
+        cp "$tmp/sury/usr/share/keyrings/debsuryorg-archive-keyring.gpg" "$tmp/php.gpg"
+    else
+        packages gpg
+        mkdir -m 700 "$tmp/gnupg"
+        curl -fsSL --max-time 30 "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint" -o "$tmp/ppa.asc"
+        gpg --homedir "$tmp/gnupg" --batch --import "$tmp/ppa.asc"
+        gpg --homedir "$tmp/gnupg" --batch --export "$fingerprint" > "$tmp/php.gpg"
+    fi
+    # Launchpad может подписать один индекс новым и старым ключом одновременно.
+    if ! gpgv --keyring "$tmp/php.gpg" --status-fd 1 "$tmp/php-release" > "$tmp/signatures" 2>"$tmp/gpg.log"; then
+        if [[ $os != ubuntu ]] || ! grep -Fq "[GNUPG:] VALIDSIG $fingerprint " "$tmp/signatures" ||
+            grep -Eq ' (BADSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' "$tmp/signatures"; then
+            cat "$tmp/gpg.log" >&2
+            fail 'Подпись репозитория не прошла проверку'
+        fi
+    fi
+    write_config "$key" < "$tmp/php.gpg"
+    write_config "$src" <<EOF
+Types: deb
+URIs: $uri/
+Suites: $suite
+Components: main
+Signed-By: $key
+EOF
+    apt_index force
+    # Исключаем ключ и источник из отката, чтобы последующая отмена установки PHP не отключила репозиторий.
+    saved=("${saved[@]:0:previous}")
+}
+
+# Для каждого обработчика показываем установленную версию, а при её отсутствии — кандидата APT.
+apt_php_catalog() {
+    local pkgs=() pkg patch state v kind
+    apt_index
+    mapfile -t pkgs < <(apt-cache pkgnames | grep -E '^(php[0-9]+\.[0-9]+-(cli|cgi|fpm)|libapache2-mod-php[0-9]+\.[0-9]+)$')
+    (( ${#pkgs[@]} )) || return 0
+    while read -r pkg patch state; do
+        if [[ $pkg == libapache2-* ]]; then
+            kind=module v=${pkg#libapache2-mod-php}
+        else
+            kind=${pkg##*-} v=${pkg#php}; v=${v%-*}
+        fi
+        [[ $v =~ ^[0-9]+\.[0-9]+$ ]] || continue
+        catalog[$kind,$v]=$patch
+        if [[ $state == installed ]]; then present[$kind,$v]=1; fi
+    done < <(LC_ALL=C apt-cache policy "${pkgs[@]}" | awk '
+        /^[^ ]+:/ {split($1,a,":"); name=a[1]; installed=""}
+        $1=="Installed:" && $2!="(none)" {installed=$2}
+        $1=="Candidate:" {
+            ver=installed ? installed : $2
+            if (!installed && tolower(ver) ~ /alpha|beta|rc[0-9]|~dev/) next
+            sub(/^[0-9]+:/,"",ver)
+            if (ver ~ /^[0-9]+\.[0-9]+\.[0-9]+([+~-]|$)/) {
+                sub(/[+~-].*/,"",ver); print name,ver,(installed?"installed":"available")
+            }
+        }')
+}
+
+# Собирает список системных веток PHP и параллельных пакетов Remi для CentOS.
+rpm_php_catalog() {
+    local tag v suffix repo
+    # Базовая PHP и репозитории замены системной версии.
+    if el6; then catalog[cli,5.3]=base; else catalog[cli,5.4]=base; fi
+    for repo in /etc/yum.repos.d/remi*.repo; do
+        [[ -f $repo ]] || continue
+        while read -r tag; do
+            v=${tag:0:1}.${tag:1}
+            catalog[cli,$v]=remi
+        done < <(sed -nE 's/^\[remi-php([0-9]{2})\]$/\1/p' "$repo")
+    done
+    # Параллельные версии Remi из реально подключённых репозиториев.
+    while read -r tag suffix; do
+        v=${tag:0:1}.${tag:1}
+        [[ $suffix != cli ]] || suffix=cgi
+        catalog[$suffix,$v]=scl
+        if installed "php$tag-php-${suffix/cgi/cli}"; then present[$suffix,$v]=1; fi
+    done < <(LC_ALL=C yum -q list 'php??-php-fpm' 'php??-php-cli' 2>/dev/null |
+        sed -nE 's/^php([0-9]{2})-php-(cli|fpm)\.[^[:space:]]+.*/\1 \2/p' | sort -u)
+}
+
+# Дополняет встроенный список веток стабильными тегами X.Y-apache из каталога официальных образов.
+docker_catalog() {
+    local url=https://raw.githubusercontent.com/docker-library/official-images/master/library/php v
+    # Сохраняем снятые с публикации ветки. Новые теги берём только в формате X.Y-apache.
+    for v in "${branches[@]}"; do catalog[docker,$v]=docker; done
+    if has curl; then
+        curl -fsSL --connect-timeout 4 --max-time 10 "$url" -o "$tmp/tags" || return 0
+    elif has wget; then
+        wget -q -T 6 -t 1 -O "$tmp/tags" "$url" || return 0
+    else return 0; fi
+    while read -r v; do catalog[docker,$v]=docker; done < <(
+        awk -F '[, ]+' '/^Tags:/ {for(i=2;i<=NF;i++) if($i~/^[0-9]\.[0-9]-apache$/){sub(/-apache$/,"",$i);print $i}}' "$tmp/tags")
+}
+
+# У созданного контейнера проверяем причину последней ошибки запуска.
+docker_start_error() {
+    local error
+    error=$(timeout 4 docker inspect --type container --format '{{.State.Error}}' "$1" 2>/dev/null) || return 0
+    if [[ $error =~ :([0-9]+)(:|[[:space:]]) && ( $error == *'address already in use'* || $error == *'port is already allocated'* ) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ $error ]]; then echo failed; fi
+}
+# Запрашиваем образы и контейнеры списком. Базовый php:X.Y-apache ещё не содержит настроек сайта.
+docker_inventory() {
+    local images containers name state v error
+    docker_problem='Docker не установлен'
+    has docker || return 0
+    docker_problem='Docker — статус недоступен'
+    images=$(timeout 5 docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null) || return 0
+    containers=$(timeout 5 docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null) || return 0
+    docker_problem=
+    while read -r name; do
+        if [[ $name =~ ^apache_php([0-9])([0-9]):latest$ ]]; then
+            v=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+            catalog[docker,$v]=docker present[docker,$v]='Образ собран'
+        elif [[ $name =~ ^php:([0-9]\.[0-9])-apache$ ]]; then
+            v=${BASH_REMATCH[1]}
+            if [[ ! ${docker_legacy[$v]} && ! ${present[docker,$v]} ]]; then
+                present[docker,$v]='Есть только базовый образ'
+            fi
+        fi
+    done <<< "$images"
+    while read -r name state; do
+        [[ $name =~ ^apache_php([0-9])([0-9])$ ]] || continue
+        v=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}
+        catalog[docker,$v]=docker
+        case $state in
+            running) state=запущен ;;
+            exited) state=остановлен ;;
+            created)
+                error=$(docker_start_error "$name")
+                if [[ $error ]]; then
+                    if [[ $error == failed ]]; then error='ошибка запуска'; else error="порт $error занят"; fi
+                    state=Контейнер
+                    if [[ ${present[docker,$v]} == 'Образ собран' ]]; then state=Собран; fi
+                    present[docker,$v]="$state · $error"
+                    continue
+                fi
+                state=создан ;;
+            paused) state=приостановлен ;;
+            restarting) state=перезапускается ;;
+            dead) state=неисправен ;;
+        esac
+        present[docker,$v]="Контейнер $state"
+    done <<< "$containers"
+}
+# Описывает системный пакет CLI или состояние Docker для выбранной ветки.
+php_note() {
+    local source=${catalog[$1,$2]} found=${present[$1,$2]}
+    case $source in
+        remi|base) note='Системный пакет' ;;
+        docker)
+            if [[ $found ]]; then note=$found
+            elif [[ ${docker_legacy[$2]} ]]; then note="Из исходников PHP ${docker_legacy[$2]}"
+            else note="На базе php:$2-apache"; fi ;;
+        *)
+            if [[ $found ]]; then note="Установлена · APT $source"
+            else note="Установить из APT · $source"; fi ;;
+    esac
+}
+
+# Строит общий каталог. Системные пакеты CentOS и параллельные пакеты Remi могут быть одной ветки.
+php_catalog() {
+    local v f key k bin
+    catalog=() present=() system=
+    if deb; then apt_php_catalog; else rpm_php_catalog; fi
+    [[ $1 != cli ]] || return 0
+    if [[ $1 == site ]]; then
+        if has php; then system=$(native_php 2>/dev/null) || system=; fi
+        if ! deb; then
+            if [[ $system =~ ^[0-9]+\.[0-9]+$ ]]; then
+                catalog[native,$system]=native
+                if has php-cgi; then present[native-cgi,$system]=1; fi
+                if installed php-fpm; then present[native-fpm,$system]=1; fi
+                if installed php; then present[native-module,$system]=1; fi
+            else
+                for key in "${!catalog[@]}"; do
+                    if [[ $key == cli,* ]]; then catalog[native,${key#*,}]=native; fi
+                done
+            fi
+        fi
+    fi
+    docker_catalog
+    docker_inventory
+    for k in cgi fpm; do
+        if [[ $k == cgi ]]; then bin=bin/php-cgi; else bin=sbin/php-fpm; fi
+        for f in "$alt"/php*/"$bin"; do
+            [[ -x $f ]] || continue
+            v=${f%/"$bin"}; v=${v##*/php}
+            [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            if [[ $k == fpm ]] && ! fpm_supported "$v"; then continue; fi
+            catalog[$k,$v]=built present[$k,$v]=1
+        done
+    done
+    for key in "${!catalog[@]}"; do
+        v=${key#*,}
+        [[ $v =~ ^[5789]\.[0-9]+$ ]] || continue
+        : "${catalog[cgi,$v]:=source}" "${catalog[fpm,$v]:=source}"
+    done
+}
+# Преобразует внутреннее обозначение режима PHP в подпись для меню.
+php_label() {
+    case $1 in
+        cgi) label=FastCGI ;; fpm) label=PHP-FPM ;; module) label='Модуль Apache' ;;
+        cli) label='Системная PHP' ;; docker) label=Docker ;; alt) label='Альтернативные версии PHP' ;;
+        site) label='Версия PHP для сайта' ;;
+    esac
+}
+# Группирует установленные обработчики по источнику. Для пустой ветки перечисляет варианты установки.
+alternative_status() {
+    local v=$1 k release label group modes state=${present[docker,$1]} available=
+    local -A found=()
+    local handlers=(cgi fpm)
+    if [[ $kind == site ]]; then handlers+=(module); fi
+    for k in "${handlers[@]}"; do
+        php_label "$k"
+        if [[ $k == module ]]; then
+            [[ ${catalog[module,$v]} || ${catalog[native,$v]} ]] || continue
+            label=Apache
+        fi
+        available+="${available:+, }$label"
+        if [[ ${present[$k,$v]} ]]; then
+            if deb; then found[APT,$k]=1; else found[Remi,$k]=1; fi
+        fi
+        if [[ ${present[native-$k,$v]} ]]; then found[Система,$k]=1; fi
+        for release in "${releases[@]}"; do
+            if [[ $release == "$v".* && ${present[$k,$release]} ]]; then found[Сборка,$k]=1; break; fi
+        done
+    done
+    note=
+    for group in APT Remi Система Сборка; do
+        modes=
+        for k in "${handlers[@]}"; do
+            [[ ${found[$group,$k]} ]] || continue
+            php_label "$k"
+            if [[ $k == module ]]; then label=Apache; fi
+            modes+="${modes:+/}$label"
+        done
+        if [[ $modes ]]; then
+            if [[ $group == Сборка ]]; then group='из исходников'; fi
+            note+="${note:+ · }$modes ($group)"
+        fi
+    done
+    if [[ ${catalog[docker,$v]} ]]; then available+=', Docker'; fi
+    case $state in
+        ''|'Есть только базовый образ') ;;
+        'Контейнер запущен') note+="${note:+ · }Docker" ;;
+        *) state=${state#Собран · }; note+="${note:+ · }Docker (${state#Контейнер })" ;;
+    esac
+    if [[ $note ]]; then note="Есть · $note"
+    else note="Доступны · $available"; fi
+}
+# Выбирает ветку, затем обработчик. Из второго меню можно вернуться без обновления индексов.
+choose_php() {
+    local kind=$1 label title v note provider uri suite choice item build_kind=$1 docker_problem= repo system
+    local -A catalog=() present=()
+    local items=() values=() versions=() releases=()
+    php_label "$kind"; title=$label
+    while true; do
+        php_catalog "$kind"
+        items=() values=() repo=
+        if [[ $kind == cli ]]; then
+            mapfile -t versions < <(printf '%s\n' "${!catalog[@]}" | sed -n 's/^cli,//p' | sort -Vru)
+        else
+            mapfile -t versions < <(printf '%s\n' "${!catalog[@]}" | sed -nE 's/^(cgi|fpm|docker|native|module),([0-9]+\.[0-9]+)(\.[0-9]+)?$/\2/p' | sort -Vru)
+            mapfile -t releases < <(printf '%s\n' "${!catalog[@]}" | sed -nE 's/^(cgi|fpm),([0-9]+\.[0-9]+\.[0-9]+)$/\2/p' | sort -Vru)
+        fi
+        if deb; then
+            php_repo_info
+            if ! php_repo_enabled; then repo="Ещё версии PHP|Подключить $provider"; fi
+        elif [[ ! -e /etc/yum.repos.d/remi.repo ]] && ! installed remi-release; then
+            repo='Ещё версии PHP|Подключить Remi'
+        fi
+        for v in "${versions[@]}"; do
+            if [[ $kind == cli ]]; then php_note cli "$v"; else alternative_status "$v"; fi
+            items+=("PHP $v|$note") values+=("$v")
+        done
+        if [[ $kind != cli ]]; then
+            items+=('Собрать из исходников|Ветка или точный выпуск') values+=(source)
+        fi
+        if [[ $repo ]]; then items+=("$repo") values+=(repo); fi
+        if [[ $kind == alt ]]; then items+=('Установить все версии|В выбранном режиме') values+=(all); fi
+        (( ${#items[@]} )) || fail "Нет доступных версий PHP для $title"
+        while true; do
+            menu "$title" "${items[@]}"
+            item=${values[choice-1]}
+            case $item in
+                repo) break ;;
+                source) build_menu "$kind"; return 0 ;;
+            esac
+            if [[ $kind == cli ]]; then
+                phpver=$item php_source_kind=${catalog[cli,$item]}
+                return 0
+            fi
+            alternative_mode "$item"
+            if (( choice )); then return 0; fi
+        done
+        if deb; then php_add_repo
+        else
+            yesno 'Подключить Remi и EPEL?' 'Эти сторонние репозитории будут доступны для всей системы. На старых CentOS нужны рабочие архивные зеркала.' || cancel
+            remi
+        fi
+    done
+}
+# === Системная PHP и обработчики запросов ===
+# Устанавливает системную PHP из базового репозитория CentOS или выбранной ветки Remi и сверяет версию.
+rpm_php() {
+    local v=${phpver/./} repo=() mysql=php-mysql extra=()
+    epel
+    case "$version:$v" in
+        6:53|7:54) ;;
+        *) remi; repo=("--enablerepo=remi-php$v"); mysql=php-mysqlnd ;;
+    esac
+    if (( v < 72 )); then extra+=(php-mcrypt); fi
+    if (( v < 80 )); then extra+=(php-xmlrpc); fi
+    if [[ $site == pma ]]; then extra+=(php-ldap php-snmp php-pear); fi
+    yum -y "${repo[@]}" install php-cli php-common php-gd php-mbstring "$mysql" php-odbc \
+        php-pdo php-soap php-tidy php-xml php-devel "${extra[@]}" "$@"
+    [[ $(native_php) == "$phpver" ]] || fail "Репозиторий не предоставил PHP $phpver"
+}
+# Получает номер ветки X.Y у интерпретатора php из PATH.
+native_php() { php -r 'echo PHP_MAJOR_VERSION,".",PHP_MINOR_VERSION;'; }
+# Устанавливает PHP с расширениями. На Debian и Ubuntu возвращает прежний выбор php и php-cgi, если APT его сменил.
+php_packages() {
+    local prefix=php$phpver bin old=()
+    if deb; then
+        # Сохраняем системную версию, если APT автоматически переключил симлинк.
+        for bin in php php-cgi; do
+            if [[ -L /etc/alternatives/$bin ]]; then old+=("$(readlink "/etc/alternatives/$bin")"); fi
+        done
+        packages "$prefix"-{cli,common,mysql,gd,mbstring,xml,curl,zip,odbc,soap,tidy} "$@"
+        local target
+        for target in "${old[@]}"; do
+            case $target in
+                /usr/bin/php-cgi[0-9]*) bin=php-cgi ;;
+                /usr/bin/php[0-9]*) bin=php ;;
+                *) continue ;;
+            esac
+            if [[ -x $target && $(readlink "/etc/alternatives/$bin") != "$target" ]]; then
+                update-alternatives --set "$bin" "$target"
+            fi
+        done
+    else
+        rpm_php "$@"
+    fi
+}
+# Использует текущую системную PHP или предлагает выбрать ветку для первой установки.
+system_php() {
+    php_source_kind=native
+    if has php; then
+        phpver=$(native_php)
+    else
+        yesno 'Установить PHP?' 'Для обработки PHP-файлов нужен интерпретатор. После подтверждения выберите версию из доступных пакетов. При отказе операция прервётся.' || cancel
+        choose_php cli
+    fi
+}
+# Включает модуль PHP в Apache. Смена версии влияет на все сайты, использующие этот модуль.
+setup_module() {
+    if deb; then
+        local f mod enabled=/etc/apache2/mods-enabled
+        for f in "$enabled"/php[0-9]*.load; do
+            [[ -L $f ]] || continue
+            mod=${f##*/}; mod=${mod%.load}
+            [[ $mod != "php$phpver" ]] || continue
+            yesno "Заменить $mod на PHP $phpver в Apache?" \
+                'Версия сменится у всех сайтов на модуле Apache. Для отдельного сайта используйте FastCGI, PHP-FPM или Docker.' || cancel
+            remember "$enabled/$mod.load"; remember "$enabled/$mod.conf"
+            a2dismod "$mod"
+        done
+        remember "$enabled/php$phpver.load"; remember "$enabled/php$phpver.conf"
+        php_packages "libapache2-mod-php$phpver"
+        a2dismod mpm_event mpm_worker
+        a2enmod mpm_prefork "php$phpver"
+    else
+        php_packages php
+        local mod=${phpver%%.*}
+        if [[ ! -f $apdir/php.conf && -f $apdir/php.conf.bkp ]]; then
+            remember "$apdir/php.conf"
+            cp "$apdir/php.conf.bkp" "$apdir/php.conf"
+        fi
+        if [[ $mod == 8 ]]; then mod=; fi
+        if ! "$actl" -M 2>&1 | grep "php${mod}_module" >/dev/null; then
+            write_config "$apdir/webserv-module.conf" <<EOF
+LoadModule php${mod}_module modules/libphp$mod.so
+EOF
+        fi
+    fi
+}
+# Настраивает запуск FastCGI от владельца сайта и создаёт отдельные php.ini и обёртку запуска.
+setup_cgi() {
+    local bin ini target=$cgi/$site.php.ini
+    if deb; then
+        packages libapache2-mod-fcgid apache2-suexec-pristine
+        a2enmod fcgid suexec
+    else
+        epel
+        packages mod_fcgid
+    fi
+    if ! deb && has getenforce && [[ $(getenforce) == Enforcing ]]; then
+        if ! getsebool httpd_enable_cgi | grep -q ' on$'; then
+            if yesno 'Разрешить CGI в SELinux?' 'Параметр httpd_enable_cgi разрешит веб-серверу запускать CGI-скрипты. Изменение сохранится после перезагрузки.'; then setsebool -P httpd_enable_cgi on; fi
+        fi
+    fi
+    # Номер X.Y.Z указывает на локальную сборку. Для X.Y ищем двоичный файл в каталогах пакета.
+    if [[ $phpver == *.*.* ]]; then
+        bin=$alt/php$phpver/bin/php-cgi
+        ini=$alt/php$phpver/php.ini
+    elif [[ $php_source_kind == scl ]]; then
+        rpm_parallel cgi
+        local tag=php${phpver/./}
+        bin=/opt/remi/$tag/root/usr/bin/php-cgi
+        ini=/etc/opt/remi/$tag/php.ini
+        [[ -r $ini ]] || ini=/opt/remi/$tag/root/etc/php.ini
+    elif deb; then
+        php_packages "php$phpver-cgi"
+        bin=/usr/bin/php-cgi$phpver
+        ini=/etc/php/$phpver/cgi/php.ini
+    else
+        php_packages
+        bin=/usr/bin/php-cgi
+        ini=/etc/php.ini
+    fi
+    [[ -x $bin && -r $ini ]] || fail "Не найден $bin или $ini"
+    wrapper=$cgi/wrapper.$site.php$phpver.cgi
+    # Не разыменовываем ссылки владельца сайта при записи от root.
+    if [[ -f $target && ! -L $target && -f $wrapper ]]; then ini=$target; fi
+    sed -E '/^[[:space:]]*(post_max_size|upload_max_filesize|session.save_path)[[:space:]]*=/d' "$ini" > "$tmp/ini"
+    mkdir -p "$home/tmp"
+    [[ ! -L $home/tmp ]] || fail 'Недопустимый путь tmp'
+    chown "$owner:$group" "$home/tmp"
+    chmod 700 "$home/tmp"
+    printf '\n[PHP]\nupload_max_filesize=%sM\npost_max_size=%sM\nsession.save_path="%s/tmp"\n' \
+        "$limit" "$body" "$home" >> "$tmp/ini"
+    write_config "$target" 640 < "$tmp/ini"
+    write_config "$wrapper" 755 <<EOF
+#!/bin/sh
+export PHPRC=$target PHP_FCGI_MAX_REQUESTS=5000 PHP_FCGI_CHILDREN=4
+exec $bin
+EOF
+    chown "$owner:$group" "$target" "$wrapper"
+    if ! deb && has selinuxenabled && selinuxenabled; then chcon -t httpd_sys_script_exec_t "$wrapper"; fi
+}
+
+# Определяет службу и команду проверки PHP-FPM по пути к каталогу пулов.
+fpm_paths() {
+    case $1 in
+        "$alt"/php*/etc/webserv-fpm.d)
+            local release=${1#"$alt"/php}
+            release=${release%%/*}
+            [[ $release =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Неверный каталог PHP-FPM'
+            unit=webserv-php$release-fpm fpm_bin=$alt/php$release/sbin/php-fpm ;;
+        /etc/php/*)
+            local v=${1#/etc/php/}
+            v=${v%%/*}
+            unit=php$v-fpm fpm_bin=/usr/sbin/php-fpm$v ;;
+        /opt/remi/*|/etc/opt/remi/*)
+            local tag=${1#*/remi/}
+            tag=${tag%%/*}
+            unit=$tag-php-fpm fpm_bin=/opt/remi/$tag/root/usr/sbin/php-fpm ;;
+        *) unit=php-fpm fpm_bin=/usr/sbin/php-fpm ;;
+    esac
+}
+# Создаёт отдельную службу для выпуска из /opt/alt.php. Пулы пакетных PHP остаются в своих каталогах.
+built_fpm_service() {
+    local dir=$1 prefix=${1%/etc/webserv-fpm.d} pid=/var/run/$unit.pid
+    local config=$prefix/etc/webserv-fpm.conf file
+    mkdir -p "$dir"
+    if [[ ! -e $config ]]; then
+        cat > "$config" <<EOF
+[global]
+pid = $pid
+error_log = /var/log/$unit.log
+daemonize = yes
+include = $dir/*.conf
+EOF
+    fi
+    if el6; then
+        file=/etc/init.d/$unit
+        if [[ ! -e $file ]]; then
+            cat > "$tmp/init-fpm" <<EOF
+#!/bin/bash
+# chkconfig: - 85 15
+# description: PHP-FPM $unit
+. /etc/init.d/functions
+pid=$pid
+bin=$fpm_bin
+conf=$config
+EOF
+            cat >> "$tmp/init-fpm" <<'EOF'
+case $1 in
+    start) "$bin" -y "$conf" ;;
+    stop) [[ ! -s $pid ]] || killproc -p "$pid" "$bin" ;;
+    restart) "$0" stop && "$0" start ;;
+    status) status -p "$pid" "$bin" ;;
+    *) exit 2 ;;
+esac
+EOF
+            install -m 755 "$tmp/init-fpm" "$file"
+            chkconfig --add "$unit"
+        fi
+    else
+        file=/etc/systemd/system/$unit.service
+        if [[ ! -e $file ]]; then
+            cat > "$file" <<EOF
+[Unit]
+Description=PHP-FPM $unit
+After=network.target
+
+[Service]
+Type=forking
+PIDFile=$pid
+ExecStartPre=$fpm_bin -t -y $config
+ExecStart=$fpm_bin -y $config
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload
+        fi
+    fi
+}
+# После удаления последнего пула FPM не запустится. Останавливаем только службу этой сборки.
+sync_built_fpm() {
+    local dir=$1 unit fpm_bin
+    fpm_paths "$dir"
+    if compgen -G "$dir/*.conf" >/dev/null; then
+        "$fpm_bin" -t -y "${dir%/*}/webserv-fpm.conf" || return 1
+        service_do "$unit" enable && service_do "$unit" restart
+    else
+        service_do "$unit" stop || return 1
+        if el6; then chkconfig "$unit" off; else systemctl disable "$unit"; fi
+    fi
+}
+# При откате повторно сверяем состояние собственных служб с восстановленными файлами пулов.
+apply_fpm() {
+    local dir=$1 unit fpm_bin
+    if [[ $dir == "$alt"/php*/etc/webserv-fpm.d ]]; then
+        built_pools+=("$dir")
+        sync_built_fpm "$dir"
+    else
+        fpm_paths "$dir"
+        "$fpm_bin" -t
+        restart_checked "$unit"
+    fi
+}
+# Создаёт пул PHP-FPM для домена, проверяет конфигурацию и перезапускает службу выбранной версии.
+setup_fpm() {
+    local dir tag socket_user=$proxyuser nginx_user unit fpm_bin
+    if [[ $php_source_kind == built ]]; then
+        dir=$alt/php$phpver/etc/webserv-fpm.d
+        fpm_paths "$dir"
+        [[ -x $fpm_bin ]] || fail "Не найден $fpm_bin"
+        built_fpm_service "$dir"
+    elif deb; then
+        php_packages "php$phpver-fpm"
+        dir=/etc/php/$phpver/fpm/pool.d
+    elif [[ $php_source_kind == scl ]]; then
+        tag=php${phpver/./}
+        rpm_parallel fpm
+        dir=/etc/opt/remi/$tag/php-fpm.d
+        [[ -d $dir ]] || dir=/opt/remi/$tag/root/etc/php-fpm.d
+        # Назначаем стандартным пулам Remi разные порты, чтобы версии PHP-FPM могли работать одновременно.
+        if grep -Eq '^listen *= *127\.0\.0\.1:9000$' "$dir/www.conf"; then
+            remember "$dir/www.conf"
+            sed -i "/^listen *= *127\.0\.0\.1:9000$/s/9000$/90${tag#php}/" "$dir/www.conf"
+        fi
+    else
+        php_packages php-fpm
+        dir=/etc/php-fpm.d
+    fi
+    # Назначаем владельцем сокета пользователя Apache или Nginx в зависимости от схемы обработки запросов.
+    if (( port == 80 )); then
+        deb || fail 'Для этого режима на CentOS нужен Nginx'
+        a2enmod proxy_fcgi setenvif
+        socket_user=$webuser
+    elif [[ -r /etc/nginx/nginx.conf ]]; then
+        nginx_user=$(awk '$1=="user" {sub(/;$/,"",$2);print $2;exit}' /etc/nginx/nginx.conf)
+        socket_user=${nginx_user:-$proxyuser}
+    fi
+    [[ -d $dir ]] || fail "Нет каталога пулов $dir"
+    fpm_paths "$dir"
+    local key
+    # Короткий хеш домена и имени службы даёт постоянный путь к сокету даже для длинных доменных имён.
+    key=$(printf '%s:%s' "$site" "$unit" | sha256sum)
+    key=${key:0:20}
+    socket=/var/run/ws-$key.sock
+    pool=$dir/$site.conf
+    write_config "$pool" <<EOF
+[ws-$key]
+user = $owner
+group = $group
+listen = $socket
+listen.owner = $socket_user
+listen.mode = 0600
+pm = dynamic
+pm.max_children = 10
+pm.start_servers = 2
+pm.min_spare_servers = 1
+pm.max_spare_servers = 4
+php_admin_value[memory_limit] = 128M
+php_admin_value[upload_max_filesize] = ${limit}M
+php_admin_value[post_max_size] = ${body}M
+php_admin_flag[log_errors] = on
+php_admin_value[error_log] = $logs/$site.php.log
+EOF
+    apply_fpm "$dir"
+}
+
+# === Docker и загрузка исходников PHP ===
+# Устанавливает недостающие компоненты Docker, запускает службу и проверяет связь с ней.
+ensure_docker() {
+    if ! has docker || (deb && ! has dockerd); then
+        if deb; then
+            packages docker.io
+            if ! has docker; then packages docker-cli; fi
+        elif el6; then
+            epel
+            packages docker-io
+        else
+            packages yum-utils device-mapper-persistent-data lvm2
+            yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+            packages docker-ce
+        fi
+    fi
+    activate docker start
+    docker info >/dev/null
+}
+# Запрашивает на PHP.net последний релиз ветки X.Y или точную версию X.Y.Z и читает контрольную сумму архива.
+php_release() {
+    local requested=$1 entry
+    [[ $requested =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail 'Неверный номер версии PHP'
+    wget -q -T 20 -t 2 -O "$tmp/release.json" \
+        "https://www.php.net/releases/index.php?json&version=$requested" || fail "Нет данных PHP.net для $requested"
+    entry=$(tr '{' '\n' < "$tmp/release.json" | sed -n '/"filename"[ ]*:[ ]*"php-[0-9.]*\.tar\.gz"/{p;q;}')
+    [[ $entry =~ php-([0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz ]] || fail "Нет стабильного архива PHP $requested"
+    release=${BASH_REMATCH[1]}
+    [[ $release == "$requested" || ${release%.*} == "$requested" ]] || fail "Получена другая версия PHP ($release)"
+    checksum=$(sed -nE 's/.*"sha256" *: *"([a-f0-9]{64})".*/\1/p' <<< "$entry")
+    if [[ ! $checksum && $release == 5.* ]]; then
+        checksum=$(sed -nE 's/.*"md5" *: *"([a-f0-9]{32})".*/\1/p' <<< "$entry")
+    fi
+    [[ $checksum ]] || fail "На PHP.net нет контрольной суммы PHP $release"
+}
+# Загружает архив с PHP.net или из архива старых релизов и сверяет контрольную сумму до распаковки.
+php_source() {
+    local ver=$1 archive=php-$1.tar.gz dest=$2/php.tar.gz
+    local main=https://www.php.net/distributions museum=https://museum.php.net/php${ver%%.*}
+    printf 'Загрузка PHP %s\n' "$ver"
+    if grep -Eq '"museum" *: *true' "$tmp/release.json"; then
+        wget -nv -T 60 -t 2 -O "$dest" "$museum/$archive"
+    else
+        wget -nv -T 60 -t 2 -O "$dest" "$main/$archive" ||
+            wget -nv -T 60 -t 2 -O "$dest" "$museum/$archive"
+    fi
+    local check=sha256sum
+    if (( ${#checksum} == 32 )); then
+        echo 'PHP.net публикует для этого архива только MD5. Она проверяет лишь целостность загрузки.'
+        check=md5sum
+    fi
+    printf '%s  %s\n' "$checksum" "$dest" | "$check" -c -
+}
+# Создаёт или запускает контейнер Apache для ветки PHP. Для старых веток собирает PHP внутри образа.
+# При настройке домена записывает виртуальный хост и проверяет Apache в контейнере.
+docker_php() {
+    local v=${1/./} state previous= binding
+    local container=apache_php$v dir=$apdir/docker$v internal=80$v
+    # Внутри образа порт постоянный. На хосте оставляем 8080 для Apache и 8081 для Nexus.
+    backend=$internal
+    if [[ $internal == 808[01] ]]; then backend=1$internal; fi
+    mkdir -p "$dir"
+    # Между открытием меню и выбором версии контейнер или образ мог измениться.
+    state=$(docker inspect --type container --format '{{.State.Status}}' "$container" 2>/dev/null) || state=
+    if [[ $state == created && $backend != "$internal" &&
+          $(docker_start_error "$container") == "$internal" ]]; then
+        previous=$container-before-$(date +%Y%m%d-%H%M%S)
+        yesno "Порт $internal был занят. Запустить PHP $1 на порту $backend?" \
+            "Старый контейнер останется остановленным под именем $previous. Скрипт создаст новый из локального образа со стандартными каталогами сайтов. Нет — отменить без переименования." || cancel
+        state=
+    fi
+    if [[ $state ]]; then
+        case $state in
+            running) echo "Контейнер $container уже запущен" ;;
+            exited|created) docker start "$container" ;;
+            *) fail "Проверьте контейнер $container. Текущее состояние — $state" ;;
+        esac
+    else
+        if docker inspect --type image "$container:latest" >/dev/null 2>&1; then
+            echo "Использую готовый образ $container:latest"
+            if [[ $previous ]]; then docker rename "$container" "$previous"; fi
+        elif [[ $previous ]]; then
+            fail "Нет образа $container:latest. Старый контейнер сохранён без изменений."
+        else
+            docker_php_build "$1"
+        fi
+        # Публикуем порт контейнера только на 127.0.0.1. Запросы снаружи принимает Nginx.
+        docker run -d --restart=always --name "$container" -p "127.0.0.1:$backend:$internal" \
+            -v "$dir:/etc/httpd/conf.d:ro" -v /var/www:/var/www "$container"
+    fi
+    if [[ $mode == docker ]]; then
+        # Для существующих контейнеров сохраняем фактический порт, на который проксирует Nginx.
+        binding=$(docker port "$container" "$internal/tcp")
+        backend=$(awk -F: '/^(127\.0\.0\.1|0\.0\.0\.0):[0-9]+$/ {print $2; exit}' <<< "$binding")
+        [[ $backend ]] || fail "Нет локального порта для $container ($internal/tcp)"
+        dockerconf=$dir/$site.conf
+        apache_site "$internal" > "$tmp/docker.conf"
+        write_config "$dockerconf" < "$tmp/docker.conf"
+        docker exec "$container" sh -c 'if command -v apache2ctl >/dev/null; then apache2ctl -t && apache2ctl -k graceful; else httpd -t && httpd -k graceful; fi'
+    fi
+}
+# Подготавливает Dockerfile и собирает образ только при отсутствии готовой версии apache_phpXY.
+docker_php_build() {
+    local release=${docker_legacy[$1]} checksum build=$tmp/docker${1/./}
+    mkdir "$build"
+    if [[ $release ]]; then
+        packages ca-certificates wget
+        php_release "$release"
+        php_source "$release" "$build"
+        cat > "$build/Dockerfile" <<'EOF'
+FROM debian:jessie
+RUN echo 'deb http://archive.debian.org/debian jessie main' > /etc/apt/sources.list && \
+    apt-get -o Acquire::Check-Valid-Until=false update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    apache2 apache2-dev build-essential libxml2-dev libssl-dev libcurl4-openssl-dev \
+    libpng-dev libjpeg-dev libldap2-dev libmcrypt-dev zlib1g-dev && \
+    a2dismod mpm_event && a2enmod mpm_prefork rewrite && a2dissite 000-default
+COPY php.tar.gz /tmp/
+RUN mkdir /tmp/src && cd /tmp/src && tar xzf ../php.tar.gz --strip-components=1 && \
+    ./configure --with-apxs2=/usr/bin/apxs --with-config-file-path=/etc \
+    --with-libdir=lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH) \
+    --with-openssl --with-curl --with-zlib --with-gd --with-jpeg-dir=/usr \
+    --with-ldap --with-mcrypt --enable-mbstring --enable-zip --with-mysqli=mysqlnd \
+    --with-mysql=mysqlnd --with-pdo-mysql=mysqlnd && make -j2 && make install && \
+    cp php.ini-production /etc/php.ini && cd / && rm -rf /tmp/src /tmp/php.tar.gz && \
+    echo 'IncludeOptional /etc/httpd/conf.d/*.conf' >> /etc/apache2/apache2.conf
+EOF
+    else
+        cat > "$build/Dockerfile" <<EOF
+FROM php:$1-apache
+RUN docker-php-ext-install mysqli pdo_mysql && a2enmod rewrite && a2dissite 000-default && echo 'IncludeOptional /etc/httpd/conf.d/*.conf' >> /etc/apache2/apache2.conf
+EOF
+    fi
+    echo "RUN echo 'Listen $internal' > /etc/apache2/ports.conf" >> "$build/Dockerfile"
+    if [[ $release ]]; then echo 'CMD ["/usr/sbin/apache2ctl", "-D", "FOREGROUND"]' >> "$build/Dockerfile"; fi
+    docker build -t "$container" "$build"
+}
+# === Добавление, изменение и отключение сайтов ===
+# Ищет конфигурации выбранного домена или все файлы для списка отключения.
+site_files() {
+    local dir f paths=()
+    files=()
+    for dir in "$apdir" "$ngdir" "$apdir"/docker[0-9][0-9] /etc/php/*/fpm/pool.d \
+        /etc/php-fpm.d /etc/opt/remi/php*/php-fpm.d /opt/remi/php*/root/etc/php-fpm.d "$alt"/php*/etc/webserv-fpm.d; do
+        if [[ $1 == list ]]; then paths+=("$dir"/*.*.conf)
+        else paths+=("$dir/$site.conf"); fi
+    done
+    if [[ $1 == list ]]; then paths+=("$ngdir"/*.*.conf.conf-before_PHP_FPM)
+    else paths+=("$ngdir/$site.PHP_FPM.conf" "$ng.conf-before_PHP_FPM"); fi
+    for f in "${paths[@]}"; do
+        if [[ -f $f ]]; then files+=("$f"); fi
+    done
+}
+# Убирает конфигурации прежнего режима и перезапускает затронутые пулы или контейнеры.
+cleanup_site() {
+    local f tag
+    for f in "${files[@]}"; do
+        case $f in
+            "$conf"|"$ng") [[ $mode == delete ]] || continue ;;
+            "$pool"|"$dockerconf") continue ;;
+        esac
+        drop_config "$f"
+        case $f in
+            */php-fpm.d/*|*/fpm/pool.d/*|*/etc/webserv-fpm.d/*)
+                apply_fpm "${f%/*}" ;;
+            */docker[0-9][0-9]/*)
+                tag=${f%/*}
+                if has docker && docker inspect --type container "apache_php${tag##*docker}" >/dev/null 2>&1; then
+                    docker restart "apache_php${tag##*docker}"
+                fi ;;
+        esac
+    done
+}
+# Подключает выбранный обработчик PHP, записывает виртуальные хосты и применяет изменения веб-служб.
+save_site() {
+    local backend=$port pool= dockerconf= original=$mode
+    case $mode in
+        cgi) setup_cgi ;;
+        module) setup_module ;;
+        fpm) setup_fpm ;;
+        docker)
+            (( port == 8080 )) || fail 'Для Docker нужен Nginx перед Apache'
+            ensure_docker
+            docker_php "$phpver" ;;
+    esac
+    # Если Nginx обращается к контейнеру или PHP-FPM напрямую, системный Apache должен отвечать 403 для сайта.
+    if [[ $mode == docker || ( $mode == fpm && $port == 8080 ) ]]; then mode=disabled; fi
+    apache_site "$port" > "$tmp/site"
+    write_config "$conf" < "$tmp/site"
+    mode=$original
+    if deb; then
+        remember "/etc/apache2/sites-enabled/${conf##*/}"
+        a2ensite "${conf##*/}"
+    fi
+    if (( port == 8080 )); then
+        nginx_site > "$tmp/ng"
+        write_config "$ng" < "$tmp/ng"
+    fi
+    cleanup_site
+    apply_web
+    printf 'Сайт %s, каталог %s, режим %s\n' "$site" "$root" "$mode"
+    if [[ ! -e $root/index.php && ! -e $root/index.html && ! -e $root/index.htm ]]; then
+        echo 'Стартовой страницы нет. Пока в каталоге нет index.php или index.html, возможен HTTP 403.'
+    fi
+}
+# Проверяет, свободен ли домен, выбирает владельца и режим PHP, затем создаёт каталоги и настраивает сайт.
+add_site() {
+    local tip='Введите имя без https://, порта и пути. Например, example.org. Для нового сайта добавится также www.example.org.'
+    while true; do
+        ask site 'Домен сайта' "$tip" domain
+        domain_paths
+        site_files
+        (( ${#files[@]} )) || break
+        tip="Сайт $site уже настроен. Введите другой домен или нажмите Esc для отмены."
+        screen_ready || fail "$tip"
+    done
+    name owner 'Владелец сайта' "Системный пользователь для файлов $site. Например, webuser. Если учётной записи нет, скрипт предложит её создать."
+    if ! id "$owner" >/dev/null 2>&1; then
+        yesno "Создать пользователя $owner?" "Появится системная учётная запись с домашним каталогом. Файлы сайта будут расположены в /var/www/$owner/site/$site. При отказе добавление сайта прервётся." || cancel
+        useradd -m "$owner"
+    fi
+    site_paths
+    choose_php site
+    prepare_site_php
+    setup_web
+    site_dirs
+    site_options
+    save_site
+}
+# Извлекает владельца только из стандартного пути, совпадающего с именем домена.
+site_owner() {
+    local doc
+    [[ -f $apdir/$1.conf ]] || return 1
+    doc=$(awk '$1=="DocumentRoot" {gsub(/^"|"$/, "", $2); print $2; exit}' "$apdir/$1.conf") || return 1
+    [[ $doc =~ ^/var/www/([a-zA-Z_][a-zA-Z0-9_-]*)/site/([^/]+)/?$ && ${BASH_REMATCH[2]} == "$1" ]] || return 1
+    owner=${BASH_REMATCH[1]}
+}
+# Для смены PHP нужен виртуальный хост Apache. Отключить можно и оставшиеся конфиги других служб.
+existing_site() {
+    local file name reply issue note owner choice title="Выбор домена · PHP $phpver"
+    local -a items=()
+    local -A domains=()
+    if [[ $mode == delete ]]; then
+        title='Выбор домена для отключения'
+        site_files list
+    else
+        files=("$apdir"/*.*.conf)
+    fi
+    for file in "${files[@]}"; do
+        [[ -f $file ]] || continue
+        name=${file##*/}
+        name=${name%.conf-before_PHP_FPM}
+        name=${name%.conf}
+        if [[ ${file%/*} == "$ngdir" ]]; then name=${name%.PHP_FPM}; fi
+        reply=$name issue=
+        check_input domain
+        [[ ! $issue && $reply == "$name" && $name != *$'\n'* ]] || continue
+        domains[$name]=1
+    done
+    while read -r name; do
+        [[ $name ]] || continue
+        if site_owner "$name"; then note="Владелец — $owner"
+        elif [[ $mode == delete ]]; then note='Только конфигурации'
+        else continue; fi
+        items+=("$name|$note")
+    done < <(printf '%s\n' "${!domains[@]}" | LC_ALL=C sort)
+    (( ${#items[@]} )) || fail 'Нет подходящих сайтов. Добавьте сайт через «Домены → Добавить».'
+    menu "$title" "${items[@]}"
+    site=${items[choice-1]%%|*}
+    domain_paths
+    site_files
+    (( ${#files[@]} )) || fail "Конфигурация $site больше не найдена"
+}
+# Определяет владельца по DocumentRoot и после подтверждения пересоздаёт конфигурации с выбранной PHP.
+change_site() {
+    choose_php site
+    existing_site
+    site_owner "$site" || fail "Проверьте DocumentRoot в $conf"
+    site_paths
+    printf 'Будут пересозданы конфиги %s и %s\n' "$conf" "$ng"
+    yesno "Пересоздать конфигурацию $site?" "PHP $phpver · $site_method. Будет заменён $conf и при наличии Nginx — $ng. Ручные изменения этих файлов будут потеряны." || cancel
+    prepare_site_php
+    setup_web
+    site_dirs
+    site_options
+    save_site
+}
+# После подтверждения удаляет конфигурации домена. Файлы сайта и базы данных сохраняются.
+delete_site() {
+    local mode=delete pool= dockerconf=
+    existing_site
+    printf '%s\n' "${files[@]}"
+    yesno "Отключить сайт $site?" "Будут удалены конфиги (${#files[@]}) и перезапущены затронутые службы. Файлы сайта и базы останутся. Список — ${files[*]}." || cancel
+    if deb && [[ -L /etc/apache2/sites-enabled/$site.conf ]]; then
+        remember "/etc/apache2/sites-enabled/$site.conf"
+        a2dissite "$site.conf"
+    fi
+    cleanup_site
+    apply_web
+}
+
+# === Сборка и установка альтернативных версий PHP ===
+# В PHP 5.3.0–5.3.2 ещё нет встроенного FPM.
+fpm_supported() { [[ $1 =~ ^(5\.[3-6]|[789]\.[0-9]+)\.[0-9]+$ && $1 != 5.3.[012] ]]; }
+# Старые PHP допускают один обработчик за сборку. FPM ставим отдельно от CLI и FastCGI той же версии.
+build_php() {
+    local release checksum dest src branch profile flags=() base=() bin=bin/php-cgi
+    [[ $build_kind != fpm ]] || bin=sbin/php-fpm
+    packages ca-certificates wget
+    php_release "$1"
+    phpver=$release php_source_kind=built
+    branch=${release%.*} dest=$alt/php$release src=$tmp/php$release
+    if [[ $build_kind == fpm ]] && ! fpm_supported "$release"; then
+        fail 'Встроенный PHP-FPM появился в PHP 5.3.3. Выберите более новый выпуск или FastCGI.'
+    fi
+    if [[ -x $dest/$bin && -s $dest/php.ini ]]; then
+        echo "Уже установлен $dest/$bin"
+        return 0
+    fi
+    # Выбираем профиль сборки и устанавливаем инструменты компиляции для текущего дистрибутива.
+    build_profile "$branch"
+    if deb; then
+        packages build-essential pkg-config zlib1g-dev
+    else
+        packages gcc gcc-c++ make pkgconfig zlib-devel
+    fi
+    # Общие параметры задают отдельные пути к php.ini и php.d и включают поддержку MySQL.
+    base=(--prefix="$dest" --with-config-file-path="$dest" --with-config-file-scan-dir="$dest/php.d"
+          --with-zlib --enable-sockets --enable-mbstring --enable-pdo
+          --with-mysqli=mysqlnd --with-pdo-mysql=mysqlnd --enable-session --enable-pcntl)
+    if [[ $build_kind == fpm ]]; then
+        base+=(--enable-fpm --disable-cgi --disable-cli --disable-phpdbg --without-pear)
+    else
+        base+=(--enable-cli --enable-cgi)
+    fi
+    if [[ $branch == 5.* ]]; then base+=(--with-mysql=mysqlnd); fi
+    case $profile in
+        centos)
+            # Сохраняем набор расширений для прежних сборок PHP на CentOS.
+            epel
+            packages libxml2-devel libXpm-devel gmp-devel libicu-devel aspell-devel openssl-devel \
+                libcurl-devel libjpeg-devel libpng-devel freetype-devel libtidy-devel libxslt-devel \
+                libwebp-devel bzip2-devel libmcrypt-devel
+            if [[ $(uname -m) == x86_64 ]]; then flags+=(--with-libdir=lib64); fi
+            if [[ $branch == 5.* || $branch == 7.[01] ]]; then flags+=(--with-mcrypt); fi
+            flags+=(--with-layout=PHP --with-openssl --with-pear --enable-calendar --with-gmp --enable-exif
+                --with-mhash --with-bz2 --enable-zip --enable-ftp --with-iconv --enable-intl --with-icu-dir=/usr
+                --with-gettext --with-pspell --with-curl --with-gd --enable-gd-native-ttf --with-jpeg-dir=/usr
+                --with-png-dir=/usr --with-xpm-dir=/usr --with-freetype-dir=/usr --with-webp-dir=/usr
+                --enable-shmop --enable-soap --with-xmlrpc --with-xsl --with-tidy=/usr) ;;
+        full)
+            # Для современных версий PHP на Debian и Ubuntu добавляем библиотеки для HTTPS, графики, XML и архивов.
+            packages libxml2-dev libssl-dev libcurl4-openssl-dev libonig-dev libzip-dev libsqlite3-dev \
+                libicu-dev libxslt1-dev libpng-dev libjpeg-dev libwebp-dev libfreetype-dev libbz2-dev libgmp-dev libtidy-dev
+            flags+=(--with-openssl --with-curl --with-zip --with-bz2 --with-gmp --with-tidy --with-xsl
+                --enable-gd --with-jpeg --with-freetype --with-webp --enable-intl --enable-soap
+                --enable-calendar --enable-exif --enable-ftp --enable-bcmath --enable-shmop) ;;
+        minimal)
+            # У старых интерпретаторов OpenSSL, ICU и GD несовместимы с новыми системными библиотеками.
+            echo "PHP $release — минимальная сборка с MySQL, без OpenSSL, GD, ICU и cURL."
+            flags+=(--disable-all --disable-mbregex --enable-filter --enable-ctype --enable-tokenizer --enable-bcmath)
+            if [[ $branch == [57].* ]]; then flags+=(--enable-json); fi ;;
+    esac
+    # Распаковываем проверенный архив во временный каталог. В каталоге установки остаётся отдельный набор настроек.
+    mkdir -p "$src" "$dest/php.d"
+    php_source "$release" "$src"
+    tar -xzf "$src/php.tar.gz" -C "$src" --strip-components=1
+    # Смена рабочего каталога и параметры компилятора действуют только внутри этой сборки.
+    (
+        cd "$src"
+        if deb && [[ $profile == minimal ]]; then
+            export CFLAGS='-O2 -std=gnu11 -fcommon -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types'
+        fi
+        ./configure "${flags[@]}" "${base[@]}"
+        make
+        if [[ $build_kind == fpm ]]; then
+            # Ставим только FPM, чтобы не заменить ранее собранные CLI и FastCGI.
+            install -D -m 755 sapi/fpm/php-fpm "$dest/$bin"
+        else
+            make install
+        fi
+    )
+    # Общий php.ini этого выпуска сохраняется при добавлении второго обработчика.
+    if [[ ! -s $dest/php.ini ]]; then cp "$src/php.ini-production" "$dest/php.ini"; fi
+    "$dest/$bin" -v
+    rm -rf -- "$src"
+    printf 'Готово — %s/%s\n' "$dest" "$bin"
+}
+# Выбирает набор расширений по ОС и ветке PHP с учётом совместимости системных библиотек.
+build_profile() {
+    case "$family:$1" in
+        deb:[57].*|deb:8.0|deb:8.0.*) profile=minimal ;;
+        deb:*) profile=full ;;
+        rpm:5.*|rpm:7.[0-3]|rpm:7.[0-3].*) profile=centos ;;
+        *) profile=minimal ;;
+    esac
+}
+# Предлагает последний релиз ветки, точную версию или прежние сборки CentOS.
+build_menu() {
+    local mode_from=$1 choice v selected=() options=() targets=()
+    mapfile -t targets < <(
+        { printf '%s\n' "${branches[@]}"; printf '%s\n' "${!catalog[@]}" | cut -d, -f2; } |
+            grep -E '^[0-9]+\.[0-9]+$' | sort -Vru
+    )
+    for v in "${targets[@]}"; do options+=("PHP $v|Последний релиз ветки"); done
+    options+=('Точная версия|Указать X.Y.Z' 'Старые сборки CentOS|Изначальные версии')
+    if [[ $mode_from == alt ]]; then options+=('Собрать все ветки|По релизу из каждой'); fi
+    menu 'Сборка PHP на хосте' "${options[@]}"
+    if (( choice <= ${#targets[@]} )); then selected=("${targets[choice-1]}")
+    elif (( choice == ${#targets[@]}+1 )); then
+        ask v 'Точный номер PHP' 'Например, 8.4.1 или 5.6.9. Архив должен быть опубликован на PHP.net.' php_version
+        selected=("$v")
+    elif (( choice == ${#targets[@]}+2 )); then
+        if [[ $mode_from == alt ]]; then menu 'Архив PHP' "${legacy[@]}" 'Собрать все'
+        else menu 'Архив PHP' "${legacy[@]}"; fi
+        if (( choice > ${#legacy[@]} )); then selected=("${legacy[@]}"); else selected=("${legacy[choice-1]}"); fi
+    else selected=("${targets[@]}"); fi
+    if [[ $mode_from == site ]]; then
+        phpver=${selected[0]}
+        options=(FastCGI)
+        if [[ $phpver != *.*.* ]] || fpm_supported "$phpver"; then options+=(PHP-FPM); fi
+        menu "Режим PHP $phpver · исходники" "${options[@]}"
+        if (( choice == 1 )); then mode=cgi; else mode=fpm; fi
+        site_method="${options[choice-1]} · исходники"
+        php_source_kind=source
+        if [[ ${catalog[$mode,$phpver]} == built ]]; then php_source_kind=built; fi
+    else
+        confirm_build "${selected[@]}"
+    fi
+}
+# Сборка начинается только после выбора домена и подтверждения изменения сайта.
+prepare_site_php() {
+    local build_kind=$mode
+    if [[ $php_source_kind == source ]]; then confirm_build "$phpver"; fi
+}
+# Предупреждает об ограничениях выбранных версий и после подтверждения собирает их по очереди.
+confirm_build() {
+    local v profile limited=() target='CLI и FastCGI' hint choice
+    if [[ $build_kind == alt ]]; then
+        menu 'Что собрать на хосте?' 'CLI и FastCGI' 'PHP-FPM|Отдельная служба на выпуск'
+        if (( choice == 2 )); then build_kind=fpm; else build_kind=cgi; fi
+    fi
+    if [[ $build_kind == fpm ]]; then target=PHP-FPM; fi
+    if [[ $1 == *.*.* ]]; then hint='Скрипт проверит указанные выпуски на PHP.net.'
+    else hint="Скрипт найдёт на PHP.net последний выпуск каждой выбранной ветки ($*)."; fi
+    hint+=" Готовую сборку для $target скрипт использует повторно. Если её нет, установит зависимости и соберёт PHP в /opt/alt.php на сервере. Системная PHP останется прежней."
+    if [[ $build_kind == fpm ]]; then hint+=' Служба запускается при подключении сайта.'; fi
+    for v; do
+        build_profile "$v"
+        if [[ $profile == minimal ]]; then limited+=("$v"); fi
+    done
+    if (( ${#limited[@]} )); then
+        hint+=" Для PHP ${limited[*]} доступна минимальная сборка с MySQL, без OpenSSL, GD, ICU и cURL."
+    fi
+    yesno "Собрать PHP $*?" "$hint Старые ветки могут содержать уязвимости и не собраться с системным компилятором." || cancel
+    for v; do build_php "$v"; done
+}
+# Ставит пакеты Remi для параллельной работы версий PHP без замены общего модуля Apache.
+rpm_parallel() {
+    local tag=php${phpver/./} suffix=cli
+    [[ $1 != fpm ]] || suffix=fpm
+    packages "$tag-php-$suffix" "$tag-php-mbstring" "$tag-php-mysqlnd" "$tag-php-xml" "$tag-php-gd"
+}
+# Второй экран показывает источники пакетов, Docker и сборки именно выбранной ветки.
+# Нулевой choice возвращает в список версий, не начиная установку.
+alternative_mode() {
+    local v=$1 k label note release source action build_kind choices=() modes=() handlers=(cgi fpm)
+    local title="Установка PHP ${1/all/всех версий}"
+    if [[ $kind == site ]]; then title="Режим PHP $v для сайта"; handlers+=(module); fi
+    if [[ $v == all ]]; then
+        choices=('FastCGI|Пакеты или сборка' 'PHP-FPM|Пакеты или сборка' 'Docker|По контейнеру на ветку')
+        modes=(cgi fpm docker)
+    else
+        for k in "${handlers[@]}"; do
+            php_label "$k"
+            if [[ $kind == site && ${catalog[native,$v]} ]]; then
+                if [[ ${present[native-$k,$v]} ]]; then note='Уже установлен'; else note='Установить'; fi
+                choices+=("$label · система|$note") modes+=("native-$k")
+            fi
+            source=${catalog[$k,$v]}
+            [[ $source && $source != source ]] || continue
+            if [[ $source == scl ]]; then
+                label+=' · Remi'
+                if [[ ${present[$k,$v]} ]]; then note='Уже установлена'; else note='Установить пакет'; fi
+            else
+                label+=' · APT'
+                if [[ ${present[$k,$v]} ]]; then note="Установлена · $source"
+                else note="Установить · $source"; fi
+            fi
+            if [[ $v == "$system" && $k == cgi && $source != scl ]]; then label+=' (сист.)'; fi
+            choices+=("$label|$note") modes+=("$k")
+        done
+        if [[ ${catalog[docker,$v]} ]]; then
+            php_note docker "$v"
+            choices+=("Docker|${docker_problem:-$note}") modes+=(docker)
+        fi
+        for k in cgi fpm; do
+            php_label "$k"
+            choices+=("$label · исходники|Последний выпуск") modes+=("build-$k")
+        done
+        # Точный выпуск можно подключить к сайту или собрать для него второй обработчик.
+        for release in "${releases[@]}"; do
+            [[ $release == "$v".* ]] || continue
+            for k in cgi fpm; do
+                if [[ $k == fpm ]] && ! fpm_supported "$release"; then continue; fi
+                php_label "$k"
+                if [[ ${present[$k,$release]} ]]; then
+                    choices+=("$label $release|Собрано из исходников") modes+=("ready-$k-$release")
+                else
+                    choices+=("$label $release|Собрать этот выпуск") modes+=("build-$k-$release")
+                fi
+            done
+        done
+    fi
+    pick Назад "$title" "${choices[@]}"
+    (( choice )) || return 0
+    action=${modes[choice-1]}
+    # Для сайта возвращаем выбранный обработчик. Установкой займётся настройка сайта.
+    if [[ $kind == site ]]; then
+        phpver=$v site_method=${choices[choice-1]%%|*}
+        case $action in
+            native-*) mode=${action#native-} php_source_kind=native ;;
+            ready-*|build-*)
+                k=${action#*-}
+                mode=${k%%-*}
+                if [[ $k == *-* ]]; then phpver=${k#*-}; fi
+                if [[ $action == ready-* ]]; then
+                    php_source_kind=built
+                    php_label "$mode"; site_method="$label · готовая сборка"
+                else php_source_kind=source; fi ;;
+            *) mode=$action php_source_kind=${catalog[$action,$v]} ;;
+        esac
+        return 0
+    fi
+    case $action in
+        ready-*)
+            echo "PHP ${action##*-} уже собрана. Подключите её в разделе «Домены»." ;;
+        build-*)
+            k=${action#build-}
+            build_kind=${k%%-*}
+            if [[ $k == *-* ]]; then v=${k#*-}; fi
+            confirm_build "$v" ;;
+        *)
+            if [[ $v != all && $action != docker && ${present[$action,$v]} ]]; then
+                php_label "$action"
+                yesno "Проверить расширения $label для PHP $v?" 'Обработчик уже установлен. Скрипт запросит только недостающие пакеты. Если они не нужны, выберите «Нет».' || { choice=0; return 0; }
+            fi
+            install_php_set "$action" "$v" ;;
+    esac
+}
+# Для отсутствующих пакетов отдельно подтверждаем сборку. Готовые локальные выпуски пропускаем.
+install_php_set() {
+    local k=$1 requested=$2 v list=() builds=() label mode=all build_kind=$1
+    for v in "${versions[@]}"; do
+        [[ $requested == all || $requested == "$v" ]] || continue
+        [[ ${catalog[$k,$v]} && ${catalog[$k,$v]} != built ]] || continue
+        if [[ ${catalog[$k,$v]} == source ]]; then builds+=("$v"); else list+=("$v"); fi
+    done
+    (( ${#list[@]} + ${#builds[@]} )) || fail 'В выбранном режиме нет версий для установки'
+    php_label "$k"
+    if (( ${#list[@]} )) && [[ $requested == all || $requested == 5.* || $requested == 7.* || $requested == 8.[01] ]]; then
+        local hint='Список может включать устаревшие ветки без поддержки PHP.net. Используйте их только для совместимости.'
+        if [[ $k != docker ]] && deb; then
+            hint="Скрипт запросит у APT только недостающие пакеты и расширения. Для совместимости зависимостей APT может обновить связанные пакеты. $hint"
+        fi
+        yesno "Подготовить $label для PHP ${list[*]}?" "$hint Установка нескольких версий потребует дополнительного места." || cancel
+    fi
+    if (( ${#builds[@]} )); then confirm_build "${builds[@]}"; fi
+    if [[ $k == docker ]]; then ensure_docker; fi
+    for phpver in "${list[@]}"; do
+        printf 'PHP %s — %s\n' "$phpver" "$label"
+        if [[ $k == docker ]]; then docker_php "$phpver"
+        elif deb; then php_packages "php$phpver-$k"
+        else rpm_parallel "$k"; fi
+    done
+}
+# Открывает общий каталог альтернативных версий PHP в разделе «Сервер и утилиты».
+alternative_php() { choose_php alt; }
+# Подбирает ionCube Loader по архитектуре и ветке PHP и подключает его через отдельные файлы 00-ioncube.ini.
+ioncube() {
+    local arch dir v loader count=0
+    case $(uname -m) in
+        x86_64) arch=x86-64 ;; i?86) arch=x86 ;; aarch64) arch=aarch64 ;;
+        *) fail 'Неизвестная архитектура ionCube' ;;
+    esac
+    packages ca-certificates wget
+    wget -O "$tmp/loader.tgz" "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_$arch.tar.gz"
+    tar -xzf "$tmp/loader.tgz" -C "$tmp"
+    mkdir -p "$alt/ioncube"
+    for dir in "$alt"/php*/php.d /etc/php/*/cgi/conf.d; do
+        [[ -d $dir ]] || continue
+        if [[ $dir == /etc/php/* ]]; then
+            v=${dir#/etc/php/}; v=${v%%/*}
+        else
+            v=${dir#"$alt"/php}; v=${v%.*}
+        fi
+        loader=ioncube_loader_lin_$v.so
+        if [[ ! -f $tmp/ioncube/$loader ]]; then echo "Нет ionCube для $v"; continue; fi
+        install -m 755 "$tmp/ioncube/$loader" "$alt/ioncube/"
+        write_config "$dir/00-ioncube.ini" <<< "zend_extension=$alt/ioncube/$loader"
+        ((++count))
+    done
+    (( count )) || fail 'Нет подходящих версий PHP CGI'
+    if [[ -f $ports ]]; then "$actl" -t; restart_checked "$apache"; fi
+}
+
+# === MySQL, MariaDB и phpMyAdmin ===
+# Читает выпуск пакета из APT без эпохи Debian и номера сборки.
+db_candidate() {
+    LC_ALL=C apt-cache policy "$1" | awk '$1=="Candidate:" {print $2}' |
+        sed -nE 's/^([0-9]+:)?([0-9]+\.[0-9]+(\.[0-9]+)*).*/\2/p'
+}
+# Получает индексы и ключи по HTTPS. Установка и проверка подписей остаются за APT.
+db_fetch() {
+    if has curl; then curl -fsSL --proto '=https' --connect-timeout 5 --max-time 12 --retry 1 --retry-max-time 18 "$1"
+    elif has wget; then wget --https-only -q -T 12 -t 2 -O - "$1"
+    else return 1; fi
+}
+# Ищет выпуски сервера в индексах для конкретной ОС и архитектуры. Индексы веток читаются параллельно.
+db_repo_versions() {
+    local base=$uri arch component v release entries=() choices=() choice
+    arch=$(dpkg --print-architecture)
+    ui_work "Проверка версий $engine для $suite ($arch)"
+    if [[ $engine == MySQL ]]; then
+        db_fetch "$base/dists/$suite/Release" > "$tmp/db-index" || fail "Нет доступа к $base для $suite"
+        mapfile -t entries < <(awk -v arch="$arch" '$2>0 && $3 ~ ("^mysql-([0-9]+\\.[0-9]+(-lts)?|innovation)/binary-" arch "/Packages.gz$") {split($3,a,"/");print a[1]}' "$tmp/db-index" | sort -u)
+    else
+        db_fetch "$base/" > "$tmp/db-index" || fail "Нет доступа к $base"
+        mapfile -t entries < <(sed -nE 's/^.*href="([0-9]+\.[0-9]+)\/".*/\1/p' "$tmp/db-index" | sort -Vru | head -20)
+    fi
+    for v in "${entries[@]}"; do
+        (
+            if [[ $engine == MySQL ]]; then component=$v
+            else component=main; uri=$base/$v/$os; fi
+            db_fetch "$uri/dists/$suite/$component/binary-$arch/Packages.gz" > "$tmp/$v.gz" 2>/dev/null &&
+                gzip -dc "$tmp/$v.gz" 2>/dev/null | awk -v p="$pkg" '$1=="Package:" {ok=($2==p)}
+                ok && $1=="Version:" && tolower($2) !~ /alpha|beta|rc([0-9+~-]|$)/ {
+                    sub(/^[0-9]+:/,"",$2); sub(/[^0-9.].*/,"",$2)
+                    if ($2 ~ /^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/) print $2
+                }' | sort -Vru > "$tmp/db-$v" || : > "$tmp/db-$v"
+        ) &
+    done
+    wait
+    local rows=() title="СУБД · $engine на хосте · $suite"
+    for v in "${entries[@]}"; do
+        if read -r release < "$tmp/db-$v"; then rows+=("$release $v")
+        else title="СУБД · $engine · часть веток недоступна"; fi
+    done
+    (( ${#rows[@]} )) || fail "Нет доступных пакетов $engine для $suite ($arch). Проверьте доступ к $base или выберите Docker."
+    mapfile -t rows < <(printf '%s\n' "${rows[@]}" | sort -Vru)
+    for v in "${rows[@]}"; do choices+=("$engine ${v% *}|APT · ${v#* }"); done
+    menu "$title" "${choices[@]}"
+    read -r selected v <<< "${rows[choice-1]}"
+    if [[ $engine == MySQL ]]; then component_name=$v
+    else uri=$base/$v/$os; component_name=main; fi
+}
+# Включает только выбранную ветку. Ключ ограничен одним источником и проверяется по отпечатку.
+db_repo() {
+    local engine=$1 uri key_url fingerprint suite selected component_name pkg
+    local src=/etc/apt/sources.list.d/webserv-db.sources key=/etc/apt/keyrings/webserv-db.gpg
+    local old=${#saved[@]}
+    apt_suite
+    if [[ $engine == MySQL ]]; then
+        uri=https://repo.mysql.com/apt/$os pkg=mysql-community-server unit=mysql
+        key_url=https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
+        fingerprint=BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
+    else
+        uri=https://deb.mariadb.org pkg=mariadb-server unit=mariadb
+        key_url=https://mariadb.org/mariadb_release_signing_key.asc
+        fingerprint=177F4010FE56CA3336300305F1656F24C74CD1D8
+    fi
+    if ! has curl && ! has wget; then
+        yesno 'Установить curl для получения списка версий?' 'Для чтения индексов репозитория нужен curl или wget.' || cancel
+        packages ca-certificates curl
+    fi
+    db_repo_versions
+    yesno "Установить $engine $selected на хост?" "Для $suite будет подключён источник $uri ($component_name). Он останется в APT и может изменить последующие обновления. Проверьте срок поддержки ветки. Скрипт установит сервер и запустит мастер настройки." || cancel
+    [[ ! -e $src && ! -e $key ]] || fail "Уже есть $src или $key. Проверьте источники APT."
+    packages ca-certificates gpg
+    mkdir -p /etc/apt/keyrings
+    mkdir -m 700 "$tmp/db-keys"
+    db_fetch "$key_url" > "$tmp/db.asc"
+    gpg --batch --homedir "$tmp/db-keys" --import "$tmp/db.asc"
+    gpg --batch --homedir "$tmp/db-keys" --export "$fingerprint" > "$tmp/db.gpg"
+    [[ -s $tmp/db.gpg ]] || fail "Не найден ожидаемый ключ $engine"
+    write_config "$key" < "$tmp/db.gpg"
+    write_config "$src" <<EOF
+Types: deb
+URIs: $uri/
+Suites: $suite
+Components: $component_name
+Signed-By: $key
+EOF
+    apt_index force
+    [[ $(db_candidate "$pkg") == "$selected" ]] || fail "APT не выбрал $engine $selected. Проверьте приоритеты и источники пакетов."
+    db_label="$engine $selected"
+    packages "$pkg"
+    saved=("${saved[@]:0:old}")
+}
+# Добавляет к встроенным веткам стабильные теги X.Y и уже созданные этим скриптом контейнеры.
+db_docker() {
+    local image=${1,,} v name status label choice port base=13000 secret_dir=/etc/webserv-db
+    local -a tags=(5.7 8.0 8.4 9.7) items=()
+    local -A states=()
+    if [[ $image == mariadb ]]; then tags=(5.5 10.3 10.4 10.5 10.6 10.11 11.4 11.8 12.3); base=23000; fi
+    if has docker; then
+        while read -r name status; do
+            [[ $name == webserv-$image-* ]] || continue
+            v=${name#webserv-$image-}
+            [[ $v =~ ^[0-9]{1,2}\.[0-9]{1,2}$ ]] || continue
+            states[$v]=$status
+        done < <(timeout 5 docker ps -a --filter label=webserv.db --format '{{.Names}} {{.State}}' 2>/dev/null)
+    fi
+    ui_work "Версии $1 в Docker"
+    mapfile -t tags < <({
+        printf '%s\n' "${tags[@]}" "${!states[@]}"
+        db_fetch "https://raw.githubusercontent.com/docker-library/official-images/master/library/$image" 2>/dev/null |
+            awk -F '[, ]+' '/^Tags:/ {for(i=2;i<=NF;i++) print $i}' || :
+    } | grep -E '^[0-9]{1,2}\.[0-9]{1,2}$' | sort -Vru)
+    for v in "${tags[@]}"; do
+        case ${states[$v]} in
+            running) label='Контейнер запущен' ;;
+            exited|created) label='Запустить контейнер' ;;
+            '') label="Создать из $image:$v" ;;
+            *) label="Состояние · ${states[$v]}" ;;
+        esac
+        items+=("$1 $v|$label")
+    done
+    menu "СУБД · $1 в Docker" "${items[@]}"
+    v=${tags[choice-1]} name=webserv-$image-$v
+    port=$((base + 100 * 10#${v%.*} + 10#${v#*.}))
+    if [[ ! ${states[$v]} ]]; then
+        yesno "Создать $1 $v в Docker?" "Если нужно, скрипт установит Docker. Образ $image:$v получит отдельный том $name и адрес 127.0.0.1:$port. Данные с хоста не переносятся. Старые образы могут быть недоступны или не получать исправлений." || cancel
+    fi
+    ensure_docker
+    local file=$secret_dir/$name status_info
+    if status_info=$(docker inspect --type container --format '{{index .Config.Labels "webserv.db"}} {{.State.Status}}' "$name" 2>/dev/null); then
+        case $status_info in
+            "$image:$v running") ;;
+            "$image:$v exited"|"$image:$v created") docker start "$name" ;;
+            *) fail "Проверьте состояние и метку контейнера $name" ;;
+        esac
+    else
+        [[ ! ${states[$v]} ]] || fail "Контейнер $name больше не найден"
+        if [[ -L $secret_dir || -e $file || -L $file ]] || docker volume inspect "$name" >/dev/null 2>&1; then
+            fail "Уже есть том или ключ для $name. Проверьте данные перед восстановлением контейнера."
+        fi
+        if has ss && [[ $(ss -H -lnt "sport = :$port" 2>/dev/null) ]]; then
+            fail "Порт $port занят. Освободите его или выберите другую ветку."
+        fi
+        if ! docker inspect --type image "$image:$v" >/dev/null 2>&1; then docker pull "$image:$v"; fi
+        # Только root на хосте открывает каталог. В контейнере файл доступен процессу СУБД для чтения.
+        install -d -m 700 "$secret_dir"
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$file"
+        chmod 444 "$file"
+        docker run -d --restart=always --name "$name" --label "webserv.db=$image:$v" \
+            -p "127.0.0.1:$port:3306" -v "$name:/var/lib/mysql" -v "$file:/run/webserv-db:ro" \
+            -e MYSQL_ROOT_HOST=localhost -e MYSQL_ROOT_PASSWORD_FILE=/run/webserv-db "$image:$v"
+    fi
+    # Временный сервер при инициализации тоже принимает SQL. Ждём основной процесс.
+    client=(docker exec -i "$name" sh -ec 'case $(cat /proc/1/comm) in mysqld|mariadbd) ;; *) exit 1;; esac
+        cfg=$(mktemp)
+        trap "rm -f -- \"$cfg\"" EXIT
+        printf "[client]\nuser=root\npassword=%s\n" "$(cat /run/webserv-db)" > "$cfg"
+        if command -v mariadb >/dev/null; then bin=mariadb; else bin=mysql; fi
+        "$bin" --defaults-extra-file="$cfg" "$@"' sh)
+    ui_work "Ожидание запуска $name"
+    local n
+    for ((n=0; n<60; n++)); do
+        if sql 'SELECT 1;' >/dev/null 2>&1; then
+            dbhost=$(docker inspect --format '{{(index .NetworkSettings.Networks "bridge").Gateway}}' "$name")
+            [[ $dbhost =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Не удалось определить адрес хоста в сети Docker'
+            db_label="$1 $v · 127.0.0.1:$port"
+            return 0
+        fi
+        sleep 2
+    done
+    fail "Сервер не отвечает. Проверьте docker logs $name"
+}
+# Существующий сервер открывается без переустановки. Вторую СУБД можно запустить отдельно.
+install_db() {
+    local unit=mysqld binary= version_text pkg v selected choice
+    local items=() keys=()
+    if has mariadbd; then binary=mariadbd
+    elif has mysqld; then binary=mysqld
+    elif [[ -x /usr/libexec/mysqld ]]; then binary=/usr/libexec/mysqld; fi
+    if [[ $binary ]]; then
+        version_text=$("$binary" --version 2>/dev/null) || version_text=
+        db_label=MySQL
+        if [[ $binary == mariadbd || $version_text == *MariaDB* ]]; then db_label=MariaDB; fi
+        if [[ $version_text =~ [0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)? ]]; then db_label+=" ${BASH_REMATCH[0]}"; fi
+        items+=("$db_label|На хосте · открыть") keys+=(host)
+    elif deb; then
+        apt_index
+        for pkg in mariadb mysql; do
+            v=$(db_candidate "$pkg-server")
+            [[ $v ]] || continue
+            if [[ $pkg == mysql ]]; then db_label=MySQL; else db_label=MariaDB; fi
+            items+=("$db_label $v|Установить из APT") keys+=("$pkg")
+        done
+        items+=('MySQL на хосте|Версии из Oracle APT' 'MariaDB на хосте|Версии из MariaDB APT')
+        keys+=(MySQL MariaDB)
+    else
+        items+=('На хосте|Версии для CentOS') keys+=(rpm)
+    fi
+    if ! el6; then
+        items+=('MySQL в Docker|Выбрать версию' 'MariaDB в Docker|Выбрать версию')
+        keys+=(docker-MySQL docker-MariaDB)
+    fi
+    menu 'СУБД · выбор сервера' "${items[@]}"
+    selected=${keys[choice-1]}
+    case $selected in
+        host) return 0 ;;
+        docker-*) db_docker "${selected#docker-}"; return 0 ;;
+    esac
+    if [[ -d /var/lib/mysql && $(ls -A /var/lib/mysql) ]]; then
+        fail 'В /var/lib/mysql есть данные. Проверьте прежнюю установку или выберите Docker.'
+    fi
+    if [[ $selected == rpm ]]; then
+        yesno 'Установить СУБД на хост?' 'Выберите ветку для CentOS. После установки скрипт запустит службу и мастер начальной настройки. Старые версии могут требовать архивных репозиториев.' || cancel
+    fi
+    if deb; then
+        if [[ $selected == MySQL || $selected == MariaDB ]]; then
+            db_repo "$selected"
+        else
+            db_label=${items[choice-1]%%|*}
+            yesno "Установить $db_label на хост?" 'APT установит сервер и клиент из подключённых источников. Затем скрипт запустит службу и мастер начальной настройки.' || cancel
+            unit=$selected
+            packages "$unit-server" "$unit-client"
+        fi
+    elif el6; then
+        menu 'MySQL' 5.1 5.5
+        db_label=MySQL
+        if [[ $choice == 2 ]]; then
+            remi
+            yum -y --enablerepo=remi install mysql mysql-server
+        else
+            packages mysql mysql-server
+        fi
+    else
+        menu 'Сервер' 'MariaDB 5.5' 'MySQL 5.7'
+        if [[ $choice == 1 ]]; then
+            db_label='MariaDB 5.5'
+            packages mariadb mariadb-server
+            unit=mariadb
+        else
+            db_label='MySQL 5.7'
+            yum -y install https://dev.mysql.com/get/mysql57-community-release-el7-9.noarch.rpm
+            packages mysql-community-server mysql-community-client
+            echo 'Временный пароль root записан в /var/log/mysqld.log'
+        fi
+    fi
+    activate "$unit" start
+    ui_work 'Мастер начальной настройки базы данных' 'Следуйте подсказкам СУБД. Пароли вводятся без отображения.'
+    if has mariadb-secure-installation; then mariadb-secure-installation
+    elif has mysql_secure_installation; then mysql_secure_installation; fi
+}
+# Передаёт запрос клиенту MySQL или MariaDB через stdin. При необходимости клиент сам запросит пароль root.
+sql() {
+    if [[ ${client[*]} == *' -p' ]]; then ui_work 'Подключение к базе данных' 'Введите пароль администратора базы данных (root).'; fi
+    "${client[@]}" <<< "$1"
+}
+# Запрашивает и проверяет имя базы данных для запроса SQL.
+db_name() {
+    ask db 'Имя базы данных' 'Введите имя из латинских букв, цифр, дефисов и знаков _. Например, shop_db.' db
+}
+# Запрашивает пароль пользователя базы дважды и экранирует обратные косые черты и кавычки для SQL.
+db_password() {
+    local secret value
+    new_password "Пароль для $user@$dbhost" 'Этот пароль нужен для подключения приложения к базе данных. Ввод скрыт.'
+    value=$secret
+    value=${value//\\/\\\\}
+    password=${value//\'/\'\'}
+}
+# Проверяет доступ администратора и открывает меню баз данных, локальных пользователей и паролей.
+database() {
+    local client=(mysql -u root) user db password ver dbhost=localhost db_label=
+    local hint='Введите логин без адреса. Учётная запись предназначена для приложений на этом сервере.'
+    install_db
+    if [[ $dbhost == localhost ]]; then
+        if has mariadb; then client[0]=mariadb; fi
+        if ! sql 'SELECT 1;' >/dev/null 2>&1; then client+=(-p); fi
+    else
+        hint="Введите логин без адреса. Для $db_label подключение с хоста идёт через шлюз Docker $dbhost."
+    fi
+    menu "Базы данных · $db_label" Создать Удалить 'Изменить пароль' 'Показать базы' 'Ничего не делать'
+    case $choice in
+        1)
+            db_name
+            name user 'Пользователь базы' "$hint"
+            db_password
+            sql "SET SESSION sql_mode='';
+CREATE DATABASE \`$db\`;
+CREATE USER '$user'@'$dbhost' IDENTIFIED BY '$password';
+GRANT ALL PRIVILEGES ON \`${db//_/\\_}\`.* TO '$user'@'$dbhost';" ;;
+        2)
+            sql 'SHOW DATABASES; SELECT User,Host FROM mysql.user;'
+            db_name
+            name user 'Пользователь базы' "$hint"
+            yesno "Удалить базу $db и пользователя $user@$dbhost?" 'Будут безвозвратно удалены все таблицы и учётная запись, включая доступ этой записи к другим базам. Проверьте резервную копию.' || cancel
+            sql "DROP DATABASE \`$db\`; DROP USER '$user'@'$dbhost';" ;;
+        3)
+            name user 'Пользователь базы' "$hint"
+            db_password
+            ver=$("${client[@]}" -Ns -e 'SELECT VERSION()')
+            # Для старых версий MySQL и MariaDB меняем пароль через SET PASSWORD, для остальных используем ALTER USER.
+            if [[ $ver == 5.[0-6].* || $ver == 5.*MariaDB* || $ver == 10.[01].*MariaDB* ]]; then
+                sql "SET SESSION sql_mode=''; SET PASSWORD FOR '$user'@'$dbhost'=PASSWORD('$password');"
+            else
+                sql "SET SESSION sql_mode=''; ALTER USER '$user'@'$dbhost' IDENTIFIED BY '$password';"
+            fi ;;
+        4) sql 'SHOW DATABASES;' ;;
+        5) cancel ;;
+    esac
+}
+# Разворачивает phpMyAdmin как отдельный сайт FastCGI с владельцем pma и входом через cookie.
+phpmyadmin_site() {
+    local site=pma alias='pma.*' owner=pma mode=cgi url secret files=()
+    local servername=pma.example.com
+    conf=$apdir/phpmyadmin.conf ng=$ngdir/phpmyadmin.conf
+    [[ ! -e $conf && ! -e $ng && ! -e /var/www/pma/site/pma ]] || fail 'phpMyAdmin уже настроен'
+    setup_web
+    system_php
+    if ! id pma >/dev/null 2>&1; then useradd -M pma; fi
+    site_paths
+    site_options
+    packages ca-certificates wget openssl
+    if deb; then packages "php$phpver-ldap"; fi
+    case $phpver in
+        5.[34]) url=4.1.12 ;;
+        5.*|7.[01]) url=4.7.2 ;;
+        *) url=latest ;;
+    esac
+    url="https://files.phpmyadmin.net/phpMyAdmin/$url/phpMyAdmin-$url-all-languages.tar.gz"
+    wget -O "$tmp/pma.tgz" "$url"
+    site_dirs
+    chown root:root "$root"
+    tar -xzf "$tmp/pma.tgz" --strip-components=1 -C "$root"
+    if [[ -d $root/setup ]]; then chmod 000 "$root/setup"; fi
+    secret=$(openssl rand -hex 16)
+    write_config "$root/config.inc.php" 640 <<EOF
+<?php
+\$cfg['blowfish_secret'] = '$secret';
+\$cfg['Servers'][1]['host'] = 'localhost';
+\$cfg['Servers'][1]['auth_type'] = 'cookie';
+\$cfg['UploadDir'] = \$cfg['SaveDir'] = \$cfg['TempDir'] = '$home/tmp';
+\$cfg['DefaultLang'] = 'ru';
+EOF
+    chown root:"$group" "$root/config.inc.php"
+    save_site
+}
+
+# === Виртуальные пользователи ProFTPD ===
+# Настраивает вход по файлам пользователей и групп, ограничивает доступ домашним каталогом и включает журналы.
+setup_ftp() {
+    epel
+    if deb; then packages proftpd-core; else packages proftpd proftpd-utils; fi
+    mkdir -p /etc/proftpd /var/log/proftpd
+    touch "$users" "$groups"
+    chmod 600 "$users" "$groups"
+    if ! grep -Fq "$users" "$ftpconf"; then
+        remember "$ftpconf"
+        sed -i -E '/^[[:space:]]*(AuthOrder|DefaultRoot|RequireValidShell|AuthUserFile|AuthGroupFile)[[:space:]]/d' "$ftpconf"
+        cat >> "$ftpconf" <<EOF
+
+<Global>
+    AuthOrder mod_auth_file.c
+    DefaultRoot ~
+    RequireValidShell off
+    AuthUserFile $users
+    AuthGroupFile $groups
+</Global>
+LogFormat ws "%h %l %u %t %r %s %b"
+ExtendedLog /var/log/proftpd/access.log WRITE,READ ws
+ExtendedLog /var/log/proftpd/auth.log AUTH ws
+SystemLog /var/log/proftpd/proftpd.log
+TransferLog /var/log/proftpd/xfer.log
+EOF
+    fi
+}
+# Добавляет или удаляет виртуальный логин, затем проверяет конфигурацию и перезапускает ProFTPD.
+ftp_menu() {
+    local secret
+    local users=/etc/proftpd/ftpd.passwd groups=/etc/proftpd/ftpd.group user virtual path uid gid
+    menu 'ProFTPD' 'Добавить пользователя' 'Удалить пользователя'
+    if [[ $choice == 1 ]]; then
+        name user 'Системный пользователь' 'Укажите существующего владельца файлов. Виртуальный пользователь FTP получит его права в выбранном каталоге.'
+        uid=$(id -u "$user")
+        gid=$(id -g "$user")
+        [[ $uid != 0 ]] || fail 'Нельзя использовать root'
+        name virtual 'Суффикс логина FTP' "К имени добавится префикс ${user}_. Например, при вводе upload логин будет ${user}_upload."
+        virtual=${user}_$virtual
+        directory "Домашний каталог $virtual" 'Полный путь к существующему каталогу. FTP-пользователь не сможет выйти за его пределы.'
+        [[ -d $path ]] || fail 'Нет такого каталога'
+        setup_ftp
+        if grep -q "^$virtual:" "$users"; then fail 'Пользователь уже есть'; fi
+        remember "$users"; remember "$groups"
+        new_password "Пароль FTP для $virtual" "Для входа в каталог $path используйте этот пароль и виртуальный логин, не системный пароль $user."
+        printf '%s\n' "$secret" | ftpasswd --passwd --stdin --file="$users" --name="$virtual" --uid="$uid" --gid="$gid" --home="$path" --shell=/bin/false
+        unset secret
+        ftpasswd --group --file="$groups" --name="$user" --gid="$gid" --member="$virtual"
+    else
+        awk -F: '{print $1, $6}' "$users"
+        ask virtual 'Логин FTP для удаления' 'Введите полное виртуальное имя из списка, включая префикс пользователя. Каталог и файлы останутся.' ftp
+        remember "$users"; remember "$groups"
+        sed -i "/^$virtual:/d" "$users"
+        awk -F: -v u="$virtual" 'BEGIN{OFS=":"}
+          {n=split($4,a,","); $4=""; for(i=1;i<=n;i++) if(a[i]!=u) $4=$4 ($4?",":"") a[i]; if($4)print}' \
+            "$groups" > "$tmp/groups"
+        cat "$tmp/groups" > "$groups"
+    fi
+    chmod 600 "$users" "$groups"
+    proftpd -t
+    restart_checked proftpd
+    echo "Логин FTP — $virtual"
+}
+
+# === Сетевые каталоги Samba ===
+# Выводит список ресурсов или находит границы секции в smb.conf и группу доступа по пути каталога.
+shares() {
+    awk -v target="$1" '
+    function show(){
+        if(path!="" && label!="global"){
+            if(target=="")print (grp?"С паролем":"Общий"), label, path, grp
+            else if(path==target) print first, last, grp
+        }
+    }
+    /^[[:space:]]*\[/ {last=NR-1; show(); first=NR; label=$0; gsub(/^[[:space:]]*\[|\].*$/,"",label); path=grp=""}
+    /^[[:space:]]*path[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/,""); sub(/[[:space:]]+$/,""); path=$0}
+    /^[[:space:]]*valid users[[:space:]]*=[[:space:]]*@/ {sub(/^[^@]*@/,"");grp=$0}
+    END{last=NR; show()}' "$smbconf"
+}
+# Добавляет пользователя в системную группу и задаёт ему отдельный пароль Samba.
+samba_user() {
+    name user 'Пользователь Samba' "Пользователь войдёт в группу $grp. Если его нет в системе, будет создана новая учётная запись."
+    if ! id "$user" >/dev/null 2>&1; then useradd -m "$user"; fi
+    usermod -aG "$grp" "$user"
+    local secret
+    new_password "Пароль Samba для $user" 'Задайте пароль для сетевых ресурсов. Он не меняет системный пароль Linux.'
+    printf '%s\n%s\n' "$secret" "$secret" | smbpasswd -s -a "$user"
+    unset secret
+    smbpasswd -e "$user"
+}
+# Создаёт гостевой или групповой ресурс, настраивает права каталога и добавляет секцию в smb.conf.
+samba_add() {
+    local label guest=yes access= workgroup kind
+    menu 'Доступ к каталогу Samba' 'С паролем|Только члены группы' 'Гостевой|Доступ без авторизации'
+    kind=$choice
+    directory 'Полный путь к каталогу' 'Например, /srv/share. Если каталога нет, скрипт создаст его для сетевого доступа.'
+    ask label 'Сетевое имя' 'Под этим именем каталог будет виден в сети. Например, Documents.' share
+    if ! installed samba; then
+        ask workgroup 'Рабочая группа [WORKGROUP]' 'Укажите группу сети Windows. Enter оставит WORKGROUP.' workgroup
+        workgroup=${workgroup:-WORKGROUP}
+        if deb; then packages samba smbclient; else packages samba samba-common samba-client; fi
+        remember "$smbconf"
+        sed -i -E '/^[[:space:]]*workgroup[[:space:]]*=/Id; /^\[global\]/Ia\    workgroup = '"$workgroup" "$smbconf"
+    fi
+    [[ -z $(shares "$path") ]] || fail 'Путь уже добавлен'
+    if grep -Fixq "[$label]" "$smbconf"; then fail 'Имя уже используется'; fi
+    # Для ресурса с паролем разрешаем доступ только членам выбранной группы.
+    if [[ $kind == 1 ]]; then
+        name grp 'Группа доступа' "Члены этой системной группы получат доступ к $path. Отсутствующая группа будет создана."
+        if ! getent group "$grp" >/dev/null; then groupadd "$grp"; fi
+        samba_user
+        guest=no access="valid users = @$grp"
+    fi
+    if [[ ! -d $path ]] || yesno "Изменить владельца и права каталога $path?" 'Для гостевого доступа назначается nobody и режим 755, для закрытого — выбранные пользователь и группа с режимом 2770. Права вложенных файлов сохранятся.'; then
+        mkdir -p "$path"
+        if [[ $guest == yes ]]; then
+            chown nobody "$path"; chmod 755 "$path"
+        else
+            chown "$user:$grp" "$path"; chmod 2770 "$path"
+        fi
+    fi
+    remember "$smbconf"
+    if [[ $guest == yes ]]; then
+        sed -i -E '/^[[:space:]]*map to guest[[:space:]]*=/Id; /^\[global\]/Ia\    map to guest = Bad User' "$smbconf"
+    fi
+    cat >> "$smbconf" <<EOF
+
+[$label]
+    path = $path
+    $access
+    guest ok = $guest
+    browsable = yes
+    writable = yes
+    create mask = 0660
+    force create mode = 0660
+    directory mask = 0770
+    force directory mode = 0770
+EOF
+    printf '\\\\%s\\%s\n' "$(hostname)" "$label"
+}
+# Управляет ресурсами и членством в группах. После изменений проверяет smb.conf и перезапускает службы Samba.
+samba_menu() {
+    local smbconf=/etc/samba/smb.conf user grp path first last record
+    menu Samba 'Добавить каталог' 'Убрать каталог из доступа' 'Добавить пользователя' \
+        'Удалить пользователя' 'Показать каталоги'
+    case $choice in
+        1) samba_add ;;
+        5) shares ''; return ;;
+        *)
+            shares ''
+            directory 'Путь к каталогу' 'Укажите полный путь из списка ресурсов Samba, например /srv/share.'
+            record=$(shares "$path")
+            [[ $record && $record != *$'\n'* ]] || fail 'Нужен один существующий ресурс'
+            read -r first last grp <<< "$record"
+            if [[ $choice == 2 ]]; then
+                yesno "Убрать $path из Samba?" 'Сетевой ресурс исчезнет после перезапуска Samba. Сам каталог, его файлы и учётные записи сохранятся.' || cancel
+                remember "$smbconf"
+                sed -i "$first,${last}d" "$smbconf"
+            else
+                [[ $grp =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || fail 'Нужен ресурс с группой доступа'
+                getent group "$grp"
+                if [[ $choice == 3 ]]; then samba_user
+                else
+                    name user 'Пользователь' "Укажите логин для исключения из группы $grp. Это затронет все ресурсы этой группы."
+                    gpasswd -d "$user" "$grp"
+                    if yesno "Удалить логин Samba $user для всех ресурсов?" 'Из группы пользователь уже исключён. Да — удалить его из базы Samba. Нет — сохранить вход к остальным ресурсам.'; then smbpasswd -x "$user"; fi
+                fi
+            fi ;;
+    esac
+    testparm -s "$smbconf" >/dev/null
+    restart_checked "$smb"
+    restart_checked "$nmb"
+}
+
+# === OpenVPN и сертификаты Easy-RSA ===
+# Показывает IPv4-адреса сервера и запрашивает адрес или DNS-имя для клиентских профилей.
+vpn_endpoint() {
+    ip -4 -o addr show scope global
+    ask endpoint 'Адрес сервера для клиентов' 'Введите доступное клиентам IPv4 или DNS-имя без порта. Этот адрес запишется в профиль OpenVPN.' endpoint
+}
+# При первой установке создаёт центр сертификации и сертификат сервера, настраивает туннель и запускает OpenVPN.
+vpn_install() {
+    local src key value iface field
+    [[ ! -e $vpn/server.conf && ! -e $rsa/pki ]] || fail 'Найдена существующая конфигурация или PKI'
+    epel
+    packages openvpn easy-rsa openssl
+    if deb; then packages iproute2 procps; fi
+    vpn_endpoint
+    mkdir -p "$vpn" "$rsa"
+    for src in /usr/share/easy-rsa/{,3,3.*}; do
+        if [[ -x $src/easyrsa ]]; then cp -a "$src/." "$rsa/"; break; fi
+    done
+    [[ -x $rsa/easyrsa ]] || fail 'Не найдена Easy-RSA 3'
+    cd "$rsa"
+    export EASYRSA_DN=org
+    for key in COUNTRY:RU PROVINCE:NW CITY:Moscow ORG:OrgName EMAIL:me@myhost.mydomain OU:MyOrganizationalUnit CN:EasyRSA; do
+        case ${key%:*} in
+            COUNTRY) field='Код страны из двух букв' ;; PROVINCE) field='Область или регион' ;;
+            CITY) field='Город' ;; ORG) field='Организация' ;; EMAIL) field='Электронная почта' ;;
+            OU) field='Подразделение' ;; CN) field='Имя центра сертификации' ;;
+        esac
+        ask value "$field [${key#*:}]" "Поле ${key%:*} в сертификате OpenVPN. Enter оставит значение в скобках."
+        export "EASYRSA_REQ_${key%:*}=${value:-${key#*:}}"
+    done
+    # Создаём центр сертификации и подписываем серверный сертификат. Закрытый ключ центра остаётся в PKI.
+    ./easyrsa init-pki
+    ui_work 'Easy-RSA  /  Создание центра сертификации' 'Сохраните пароль ключа CA. Он понадобится для подписи и отзыва.'
+    ./easyrsa build-ca
+    unset EASYRSA_REQ_CN
+    ./easyrsa gen-req server nopass
+    ./easyrsa sign-req server server
+    ./easyrsa gen-dh
+    ./easyrsa gen-crl
+    install -m 644 pki/{ca.crt,dh.pem,crl.pem,issued/server.crt} "$vpn/"
+    install -m 600 pki/private/server.key "$vpn/"
+    if deb; then openvpn --genkey secret "$vpn/ta.key"; else openvpn --genkey --secret "$vpn/ta.key"; fi
+    chmod 600 "$vpn/ta.key"
+    printf '%s\n' "$endpoint" > "$rsa/endpoint"
+    cat > "$vpn/server.conf" <<EOF
+port 1194
+proto udp
+dev tun
+ca $vpn/ca.crt
+cert $vpn/server.crt
+key $vpn/server.key
+dh $vpn/dh.pem
+tls-auth $vpn/ta.key 0
+crl-verify $vpn/crl.pem
+topology subnet
+server 10.8.0.0 255.255.255.0
+push "redirect-gateway def1 bypass-dhcp"
+push "route 192.168.0.0 255.255.255.0"
+push "dhcp-option DNS 8.8.8.8"
+push "dhcp-option DNS 8.8.4.4"
+client-to-client
+duplicate-cn
+keepalive 10 120
+persist-key
+persist-tun
+user nobody
+group $(id -gn nobody)
+status /var/log/openvpn-status.log
+log-append /var/log/openvpn.log
+verb 3
+EOF
+    if ! deb; then echo 'cipher AES-256-CBC' >> "$vpn/server.conf"; fi
+    # Сохраняем пересылку IPv4 для следующих загрузок и включаем её сразу через sysctl.
+    if el6; then
+        echo 'net.ipv4.ip_forward = 1' >> /etc/sysctl.conf
+    else
+        echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/90-webserv-openvpn.conf
+    fi
+    sysctl -w net.ipv4.ip_forward=1
+    activate "$vpn_unit"
+    # Определяем внешний интерфейс для примера правил. Команды iptables ниже только выводятся на экран.
+    iface=$(ip route show default | awk '$1=="default"{for (i=1;i<NF;i++) if($i=="dev"){print $(i+1);exit}}')
+    cat <<EOF
+Проверьте правила межсетевого экрана. Пример для iptables (вручную)
+iptables -I INPUT -p udp --dport 1194 -j ACCEPT
+iptables -I FORWARD -i $iface -o tun0 -j ACCEPT
+iptables -I FORWARD -i tun0 -o $iface -j ACCEPT
+iptables -t nat -A POSTROUTING -s 10.8.0.0/24 -o $iface -j MASQUERADE
+EOF
+}
+# Выпускает профиль клиента в /etc/openvpn/keys или отзывает сертификат и обновляет список отзыва на сервере.
+vpn_menu() {
+    local rsa=/etc/openvpn/easy-rsa vpn=/etc/openvpn vpn_unit=openvpn endpoint user dest opts=()
+    if deb; then vpn=/etc/openvpn/server vpn_unit=openvpn-server@server
+    elif ! el6; then vpn_unit=openvpn@server; fi
+    menu OpenVPN 'Добавить пользователя' 'Отозвать сертификат'
+    if [[ ! -f $vpn/server.conf && $choice == 1 ]]; then vpn_install; fi
+    [[ -x $rsa/easyrsa && -f $rsa/pki/ca.crt && -f $vpn/server.conf ]] || fail 'Не найдена конфигурация OpenVPN и Easy-RSA 3'
+    cd "$rsa"
+    export EASYRSA_PKI=$rsa/pki
+    awk -F/ '/^V/{print $NF}' pki/index.txt
+    ask user 'Имя клиента OpenVPN' 'Укажите имя сертификата без расширения. Допустимы латинские буквы, цифры, дефис, точка и _.' client
+    dest=/etc/openvpn/keys/$user
+    if [[ $choice == 2 ]]; then
+        [[ -f pki/issued/$user.crt ]] || fail 'Нет сертификата клиента'
+        ui_work "Easy-RSA  /  Отзыв сертификата $user" 'Проверьте имя перед подтверждением. Потребуется ключ CA.'
+        # После отзыва обновляем список недействительных сертификатов и удаляем выданные клиенту файлы с сервера.
+        ./easyrsa revoke "$user"
+        ./easyrsa gen-crl
+        install -m 644 pki/crl.pem "$vpn/crl.pem"
+        service_do "$vpn_unit" restart
+        rm -f -- "$dest"/{"$user".crt,"$user".key,"$user".ovpn,ta.key,ca.crt}
+        if [[ -d $dest ]]; then rmdir "$dest"; fi
+        return
+    fi
+    if [[ -s endpoint ]]; then endpoint=$(<endpoint); else vpn_endpoint; fi
+    if ! yesno "Защитить ключ клиента $user паролем?" 'При выборе Да мастер Easy-RSA запросит пароль. Он понадобится для подключения. Без пароля для входа будет достаточно файлов клиента.'; then opts=(nopass); fi
+    ui_work "Easy-RSA  /  Сертификат клиента $user" 'Сначала создаётся ключ клиента, затем запрос подписывается ключом CA.'
+    ./easyrsa gen-req "$user" "${opts[@]}"
+    ./easyrsa sign-req client "$user"
+    # В каталог клиента помещаем профиль, его ключ и сертификат, общий ключ TLS и публичный сертификат центра.
+    install -d -m 700 "$dest"
+    install -m 600 "pki/issued/$user.crt" "pki/private/$user.key" "$vpn"/{ta.key,ca.crt} "$dest/"
+    cat > "$dest/$user.ovpn" <<EOF
+client
+dev tun
+proto udp
+remote $endpoint 1194
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+ca ca.crt
+cert $user.crt
+key $user.key
+tls-auth ta.key 1
+remote-cert-tls server
+topology subnet
+tun-mtu 1500
+EOF
+    if ! deb; then echo 'cipher AES-256-CBC' >> "$dest/$user.ovpn"; fi
+    chmod 600 "$dest/$user.ovpn"
+    echo "Файлы для клиента в $dest"
+}
+
+# === Nexus, Ansible и утилиты ===
+# Запускает имеющийся контейнер Nexus или создаёт новый на порту 8081 с отдельным каталогом данных.
+nexus() {
+    local path
+    ensure_docker
+    if docker inspect --type container nexus >/dev/null 2>&1; then
+        docker start nexus
+    else
+        directory 'Каталог данных Nexus' 'Абсолютный путь, например /srv/nexus. Нужно не менее 5 ГБ свободного места. Данные останутся здесь после остановки контейнера.'
+        if [[ ! -d $path ]]; then install -d -o 200 -m 750 "$path"; fi
+        [[ $(df -Pk "$path" | awk 'END{print $4}') -ge 5242880 ]] || fail 'Недостаточно места'
+        docker run -d --restart=always -p 8081:8081 --name nexus -v "$path:/nexus-data" sonatype/nexus3
+    fi
+    docker logs --tail 5 nexus
+}
+# Добавляет ansible в группу администраторов, настраивает окружение и загружает репозиторий ролей.
+setup_ansible() {
+    local cfg=/etc/ansible/ansible.cfg repo=/etc/ansible/role_from_git
+    epel
+    packages ansible git sudo
+    if ! id ansible >/dev/null 2>&1; then useradd -m ansible; fi
+    usermod -aG "$admins" ansible
+    mkdir -p /etc/ansible/roles
+    touch /etc/ansible/hosts /var/log/ansible.log
+    chown ansible /var/log/ansible.log
+    if [[ ! -s $cfg ]] || yesno "Заменить $cfg?" "Текущий файл будет скопирован в $cfg.bak. Скрипт запишет пути инвентаря, ролей, журнала и SSH-ключа. Нет — оставить прежнюю конфигурацию."; then
+        if [[ -s $cfg ]]; then cp -a "$cfg" "$cfg.bak"; fi
+        write_config "$cfg" <<EOF
+[defaults]
+inventory = /etc/ansible/hosts
+forks = 5
+roles_path = /etc/ansible/roles:$repo/roles:/usr/share/ansible/roles
+log_path = /var/log/ansible.log
+private_key_file = /home/ansible/.ssh/id_rsa
+EOF
+        if yesno 'Отключить проверку SSH-ключей хостов Ansible?' 'Если отключить проверку, Ansible сможет подключиться к подменённому серверу. Выберите Нет, чтобы сохранить проверку.'; then echo 'host_key_checking = False' >> "$cfg"; fi
+    fi
+    # Правило sudo без пароля добавляем только после подтверждения и проверки синтаксиса через visudo.
+    if yesno 'Разрешить пользователю ansible sudo без пароля?' 'Любая команда этой учётной записи сможет получить права root без подтверждения. Нет — сохранить действующие правила sudo.'; then
+        echo 'ansible ALL=(ALL) NOPASSWD: ALL' > "$tmp/ansible"
+        visudo -cf "$tmp/ansible"
+        write_config /etc/sudoers.d/ansible 440 < "$tmp/ansible"
+    fi
+    if [[ ! -d $repo ]]; then git clone git@github.com:midnight47/ansible-playbook.git "$repo"; fi
+    ls -la "$repo"
+}
+# Устанавливает Nano и Midnight Commander, добавляет в Nano подсветку конфигураций и PHP.
+editors() {
+    packages nano mc
+    mkdir -p /usr/share/nano
+    write_config /usr/share/nano/webserv.nanorc <<'EOF'
+syntax "webserv" "(\.(conf|config|cfg|cnf|rc|lst|list|defs|ini|desktop|mime|types|preset|cache|seat|service|htaccess)$|(^|/)(.*crontab|mirrorlist|group|hosts|passwd|rpc|netconfig|shadow|fstab|inittab|inputrc|protocols|sudoers)$|conf.d/)"
+color magenta "^.*$"
+icolor brightblue "(^|[[:space:]]|=)(default|true|false|on|off|yes|no)([[:space:]]|$)"
+icolor cyan "^[[:space:]]*(set[[:space:]]+)?[a-z0-9_/.%@+-]+[[:space:]]*[:=]"
+color red "[0-9]+"
+color brightyellow "^[[:space:]]*\[.*\]"
+color brightcyan "</?[^>]+>"
+color yellow ""[^"]*"" "'[^']*'"
+color white "#.*$" "^;.*$"
+color blue "^##.*$"
+EOF
+    if [[ ! -f /usr/share/nano/php.nanorc ]]; then
+        write_config /usr/share/nano/php.nanorc <<'EOF'
+syntax "php" "\.php[0-9s~]?$"
 color brightgreen "(<\?(php)?|\?>)"
-
-## functions
-color white "\<[a-z_]*\("
-
-## types
+color white "[a-z_]*\("
 color green "\<(var|float|global|double|bool|char|int|enum|const)\>"
-
-## structure
 color brightyellow "\<(class|new|private|public|function|for|foreach|if|while|do|else|elseif|case|default|switch)\>"
-
-## control flow
 color magenta "\<(goto|continue|break|return)\>"
-
-## strings
-color brightyellow "<[^=       ]*>" ""(\.|[^"])*""
-
-## comments
+color brightyellow "<[^= ]*>" ""[^"]*""
 color brightblue "//.*"
 color brightblue start="/\*" end="\*/"
-#color blue start="<" end=">"
-#color red "&[^;[[:space:]]]*;"
-
-## Trailing whitespace
 color ,green "[[:space:]]+$"
 EOF
-find /usr/share/nano/ -iname "*.nanorc" -exec echo include {} \; > ~/.nanorc
+    fi
+    if ! grep -Eq '^include .*nano/\*\.nanorc' /etc/nanorc "$HOME/.nanorc" 2>/dev/null; then
+        echo 'include "/usr/share/nano/*.nanorc"' >> "$HOME/.nanorc"
+    fi
+}
+# Устанавливает редактор, загрузчик и сетевые утилиты из пакетов текущего дистрибутива.
+utilities() {
+    if deb; then packages wget vim inetutils-telnet net-tools
+    else packages wget vim-enhanced telnet yum-utils net-tools; fi
 }
 
-
-##########################
-# конец описания функций #
-##########################
-####################### начало скрипта
-echo ""
-function skript {
-proverka_ustanovlennogo_PO
-clear
-echo -e "${CYAN}Требуется работа с доменами или базой?${NORMAL}"
-echo -e "${WHITE}\"1\" = С доменами${NORMAL}"
-echo -e "${WHITE}\"2\" = С базой${NORMAL}"
-echo -e "${WHITE}\"3\" = С сервером, утилитами${NORMAL}"
-echo -e "${WHITE}\"0\" = ${GREEN}Выход${NORMAL}"
-read otv_d_b
-case $otv_d_b in
+# === Главное меню и выполнение действий ===
+# Передаёт управление выбранному модулю из раздела «Сервер и утилиты».
+server_menu() {
+    menu 'Сервер и утилиты' 'Альтернативные версии PHP' 'ionCube Loader' 'Nano и Midnight Commander' \
+        phpMyAdmin ProFTPD Samba OpenVPN 'Ansible и роли' 'Nexus в Docker' 'wget, vim, telnet и сетевые утилиты'
+    case $choice in
+        1) alternative_php ;; 2) ioncube ;; 3) editors ;; 4) phpmyadmin_site ;;
+        5) ftp_menu ;; 6) samba_menu ;; 7) vpn_menu ;; 8) setup_ansible ;;
+        9) nexus ;; 10) utilities ;;
+    esac
+}
+# Выполняет один пункт меню в дочерней оболочке Bash с временным каталогом и обработчиком завершения finish.
+action() (
+    set -eo pipefail
+    umask 022
+    local saved=() restarted=() built_pools=() files=() tmp choice servername= php_source_kind= phpver=
+    tmp=$(mktemp -d /tmp/webserv.XXXXXXXX)
+    trap finish EXIT
+    trap 'exit 130' INT TERM
+    case $1 in
         1)
-        clear
-        echo -e "${CYAN}Добавить домен, или удалить, или изменить версию ${YELLOW}PHP?${NORMAL}"
-        echo -e "${WHITE}\"1\"${NORMAL} = Добавить"
-        echo -e "${WHITE}\"2\"${NORMAL} = Удалить"
-        echo -e "${WHITE}\"3\"${NORMAL} = Изменить версию PHP"
-	echo -e "${WHITE}\"0\"${NORMAL} = ${GREEN}Выход${NORMAL}"
-        read otv
-	if [ $otv == "1" ]; then
-		clear
-		if [[ "$versiaOS" == 'centos6'  ]]; then
-			proverka_ustanovlennogo_PO
-			ustanovka_apache_centos6
-			ustanovka_nginx_centos6
-			ustanovka_PHP_centos6
-				else
-				proverka_ustanovlennogo_PO
-				ustanovka_apache_centos7
-				ustanovka_nginx_centos7
-				ustanovka_PHP_centos7
-		fi
-	        virthost_apache_dobavlenie
-                if [ "$ex" != 'exit' ]; then
-	                virthost_nginx_dobavlenie
-                fi
-                echo "готово"
-                #добавил функцию для изменения загружаемого файла через сайт
-                razmer_zagruzaemogo_faila
-		skript
-        fi
-	if [ $otv == "2" ]; then
-                clear
-                virthost_udalenie
-		skript
-	fi
-	if [ $otv == "3" ]; then
-                clear
-		echo -e "${CYAN}PHP должен работать как ${WHITE}fastcgi${NORMAL} ${CYAN}или как ${WHITE}модуль apacha${NORMAL} ${CYAN}или в режиме ${WHITE}php-fpm${NORMAL}"
-		echo -e "${WHITE}\"1\"${NORMAL} = ${YELLOW}fastcgi${NORMAL}"
-		echo -e "${WHITE}\"2\"${NORMAL} = В данном случае можно выбрать разные версии php которые будут работать ${YELLOW}как модуль apache${NORMAL}, но будет установлен ${RED}docker${NORMAL}"
-		echo -e "${WHITE}\"3\"${NORMAL} = ${YELLOW}php-fpm${NORMAL}"
-		echo -e "${WHITE}\"0\"${NORMAL} = ${GREEN}Выход${NORMAL}"
-		read otv_vibor
-		if [ $otv_vibor == '1' ]; then
-			clear
-			izmenenie_versii_php_dlya_sajta
-			skript
-		fi
-		if [ $otv_vibor == '2' ]; then
-			clear
-                        Docker_php_versii
-                        skript
-                fi
-		if [ $otv_vibor == '3' ]; then
-                        clear
-                        dob_fpm_conf
-                        skript
-                fi
-		if [ $otv_vibor == '0' ]; then
-                        clear
-                        skript
-                fi
-
-	fi
-	if [ $otv == "0" ]; then
-                clear
-                skript
-        fi
-        ;;
-        2)
-        clear
-        if [[ "$versiaOS" == 'centos6'  ]]; then
-		proverka_ustanovlennogo_PO
-	        ustanovka_mysql_centos6
-        	        else
-			proverka_ustanovlennogo_PO
-                        ustanovka_mysql_centos7
-        fi
-        rabota_s_bazoi
-	sleep 3
-	skript
-        ;;
-        3)
-	clear
-        echo -e "${WHITE}\"1\"${NORMAL} = ${CYAN}Установить ${RED}альтернативные${CYAN} версии PHP${NORMAL}"
-        echo -e "${WHITE}\"2\"${NORMAL} = ${CYAN}Установить ${RED}IoncubeLoader${CYAN} для всех альтернативных версий PHP${NORMAL}"
-        echo -e "${WHITE}\"3\"${NORMAL} = ${CYAN}Установить редакторы ${RED}nano ${CYAN}и ${RED}midnight commander${NORMAL}"
-        echo -e "${WHITE}\"4\"${NORMAL} = ${CYAN}Установить ${RED}PHPMyAdmin${NORMAL}"
-        echo -e "${WHITE}\"5\"${NORMAL} = ${CYAN}Установить ${RED}ProFTPd${CYAN}, добавить виртуальных FTP пользователей${NORMAL}"
-	echo -e "${WHITE}\"6\"${NORMAL} = ${CYAN}Установить ${RED}Samba${CYAN}, добавить,удалить директории${NORMAL}"
-	echo -e "${WHITE}\"7\"${NORMAL} = ${CYAN}Установить ${RED}Openvpn${CYAN}, добавить/удалить пользователей${NORMAL}"	
-	echo -e "${WHITE}\"8\"${NORMAL} = ${CYAN}Установить ${RED}ansible${CYAN}, добавить несколько ролей${NORMAL}"
-        echo -e "${WHITE}\"9\"${NORMAL} = ${CYAN}Установить ${RED}nexus${CYAN},в docker контейнере${NORMAL}"
-#	echo -e "${WHITE}\"8\"${NORMAL} = ${CYAN}Альтернативные версии PHP для работы php как модуль apache будут установлены в DOCKER${NORMAL}"
-	echo -e "${WHITE}\"0\"${NORMAL} = ${GREEN}Выход${NORMAL}"
-        read otv_serv
-                        case $otv_serv in
-                        1)
-                        ustanovka_alternativnih_wersij_php
-			skript
-                        ;;
-                        2)
-                        ustanovkaIoncubeLoader
-			skript
-                        ;;
-                        3)
-                        ustanovka_nano_mc
-			skript
-                        ;;
-                        4)
-                        ustanovka_phpmyadmin
-			skript
-                        ;;
-                        5)
-                        FTP
-			skript
-			;;
-			6)
-			samba
-			skript
-			;;
-			7)
-			openvpn
-			skript
-			;;
-			8)
-			ustanovka_ansible
-			dobavlenie_roli_new_server
-			dobavlenie_roli_docker_docker_compose
-			dobavlenie_roli_tomcat
-			uvedomlenie_posle_ustanovki
-			skript
-			;;
-			9)
-			ustanovka_nexus
-			sleep 2
-			skript
-			;;
-#			8)
-#			Docker_php_versii
-#			skript
-#                       ;;
-			0)
-			skript
-			;;
-                        esac
-
-        ;;
-	0)
-	exit 1;
-	;;
-        *)
-        echo -e "${RED}Некорректный ответ, работа скрипта завершена${NORMAL}"
-        ;;
-esac
+            menu 'Домены' Добавить Удалить 'Изменить версию или режим PHP'
+            case $choice in 1) add_site ;; 2) delete_site ;; 3) change_site ;; esac ;;
+        2) database ;;
+        3) server_menu ;;
+    esac
+)
+# Проверяет ОС и права root, открывает интерфейс и возвращает пользователя в меню после каждого действия.
+main() {
+    local choice rc rows=24 cols=80 ui=auto section= status
+    case ${1:-} in
+        --text) ui=text ;;
+        '') ;;
+        *) printf 'Использование: bash %s [--text]\n' "$0" >&2; return 2 ;;
+    esac
+    session_locale
+    detect
+    (( EUID == 0 )) || fail 'Для настройки сервера нужны права root'
+    ui_open
+    if deb; then
+        # Сохраняем состояние между действиями, но очищаем кеш при закрытии меню.
+        apt_session=$(mktemp -d /var/cache/apt/webserv.XXXXXXXX) || fail 'Не удалось создать временный каталог APT'
+        if screen_ready; then trap 'ui_close; rm -rf -- "${apt_session:?}"' EXIT
+        else trap 'rm -rf -- "${apt_session:?}"' EXIT; fi
+        chmod 711 "$apt_session" || fail 'Не удалось открыть каталог для загрузчика APT'
+        apt_net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+    fi
+    while true; do
+        pick Выход "Веб-сервер  ·  $os $version" 'Домены|Сайты и версии PHP' \
+            'Базы данных|MySQL и MariaDB' 'Сервер и утилиты|Установка и настройка'
+        [[ $choice != 0 ]] || return 0
+        # В if или || Bash отключает errexit во вложенных функциях.
+        action "$choice"
+        rc=$?
+        case $rc in
+            0) status='Готово.' ;;
+            125) continue ;;
+            130) return 130 ;;
+            *) status="Действие прервано (код $rc)." ;;
+        esac
+        if screen_ready; then ui_result "$status"; else echo "$status"; fi
+    done
 }
-####################### конец скрипта
-skript
-
-
-
+# При подключении через source функции доступны без автоматического запуска главного меню.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
